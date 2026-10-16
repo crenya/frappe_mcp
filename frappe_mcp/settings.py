@@ -63,6 +63,50 @@ DEFAULT_BLOCKED = [
 	"Plaid Settings",
 ]
 
+DEFAULT_BLOCKED_METHODS = [
+	"frappe.client.*",
+	"frappe.core.doctype.user.*",
+	"frappe.core.doctype.role.*",
+	"frappe.core.doctype.user_permission.*",
+	"frappe.core.page.permission_manager.*",
+	"frappe.permissions.*",
+	"frappe.utils.backups.*",
+	"frappe.desk.page.backups.*",
+	"frappe.core.doctype.data_import.*",
+	"frappe.core.doctype.data_export.*",
+	"frappe.desk.reportview.delete_items",
+	"frappe.model.rename_doc.*",
+	"frappe.desk.doctype.bulk_update.*",
+	"frappe.installer.*",
+	"frappe.utils.scheduler.*",
+	"frappe.core.doctype.rq_job.*",
+	"frappe.core.doctype.system_settings.*",
+	"frappe.integrations.oauth2.*",
+	"frappe_mcp.*",
+	# generic dispatchers that bypass MCP's own policy
+	"frappe.desk.form.*",
+	"frappe.handler.*",
+	"frappe.desk.reportview.*",
+	"frappe.share.*",
+	"frappe.desk.query_report.*",
+	"frappe.desk.treeview.get_all_nodes",
+	"frappe.model.mapper.map_docs",
+	# run queries / counts for a DocType named inside their arguments
+	"frappe.desk.doctype.dashboard_chart.*",
+	"frappe.desk.doctype.number_card.*",
+	"frappe.desk.notifications.*",
+	# code execution, profiling, second factor, credentials, outgoing email
+	"frappe.desk.doctype.system_console.*",
+	"frappe.recorder.*",
+	"frappe.twofactor.*",
+	"frappe.integrations.doctype.ldap_settings.*",
+	"frappe.integrations.doctype.s3_backup_settings.*",
+	"frappe.integrations.doctype.dropbox_settings.*",
+	"frappe.integrations.doctype.google_drive.*",
+	"frappe.core.doctype.communication.email.make",
+	"frappe.email.*",
+]
+
 DEFAULT_REDIRECT_URIS = [
 	"https://claude.ai/api/mcp/auth_callback",
 	"https://claude.com/api/mcp/auth_callback",
@@ -71,3 +115,48 @@ DEFAULT_REDIRECT_URIS = [
 
 def get_settings():
 	return frappe.get_cached_doc("MCP Settings")
+
+
+# Seeded into MCP Settings > Write Blocked DocTypes (same seed-once rule): readable by Claude, but
+# never changed by the write tools, because they configure the system itself.
+DEFAULT_WRITE_BLOCKED = [
+	"System Settings",
+	"DocType",
+	"DocField",
+	"DocPerm",
+	"Custom DocPerm",
+	"Role",
+	"Role Profile",
+	"Module Profile",
+	"User Type",
+	"Server Script",
+	"Client Script",
+	"Custom Field",
+	"Property Setter",
+	"Customize Form",
+	"Report",
+	"Print Format",
+	"Notification",
+	"Auto Email Report",
+	"Workflow",
+	"Workflow State",
+	"Workflow Action Master",
+	"Assignment Rule",
+	"Scheduled Job Type",
+	"Website Script",
+	"Web Form",
+	"Web Page",
+	"Website Settings",
+	"Website Theme",
+	"Workspace",
+	"Translation",
+	"Domain Settings",
+	"Print Settings",
+	"Navbar Settings",
+	"Installed Applications",
+	"Package",
+	"Module Def",
+	"File",
+	"Custom HTML Block",
+	"Page",
+]

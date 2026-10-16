@@ -1,0 +1,423 @@
+"""UI actions: discover and run whitelisted functions and document methods.
+
+`list_actions` lists the whitelisted functions of a DocType's controller module and the whitelisted
+methods of its controller class. `run_action` runs any whitelisted, unblocked function (module form)
+or a whitelisted method of one document (document form) as the session user, under the same
+savepoint / audit pattern as the document tools. The function that runs is exactly the object that
+was checked: it is resolved once and never looked up again by name.
+"""
+
+import copy
+import inspect
+import json
+import re
+from collections.abc import Iterable
+
+import frappe
+from frappe import _
+from frappe.model.base_document import BaseDocument, get_controller
+from frappe.model.document import Document
+
+from frappe_mcp.audit import redact
+from frappe_mcp.guards import (
+	ToolError,
+	_logged_messages,
+	canonical_name,
+	check_action_args,
+	check_doctype,
+	check_document_references,
+	check_result_size,
+	check_write_blocked,
+	is_blocked,
+	is_method_blocked,
+	is_protected_module,
+	is_write_blocked,
+	resolve_method,
+	strip_secrets,
+	stripped_document,
+)
+from frappe_mcp.utils import RETRY_HINT, jsonable, schema
+from frappe_mcp.write_tools import (
+	READ_ANNOTATIONS,
+	WRITE_ANNOTATIONS,
+	_apply,
+	_check_doctype,
+	_clean_values,
+	_load,
+	_not_single,
+	_result,
+	_run,
+)
+
+IDENTIFIER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+# never passed to an action, as frappe.get_newargs does for HTTP calls
+DROPPED_ARGS = ("ignore_permissions", "flags")
+# generic Document methods (submit, cancel, rename, add_comment): the document tools cover them
+GENERIC_MODULES = {"frappe.model.document", "frappe.model.base_document"}
+
+
+# ---------------------------------------------------------------- discovery
+
+
+def _whitelisted():
+	return set(frappe.whitelisted)
+
+
+def _parameters(fn):
+	try:
+		signature = inspect.signature(fn)
+	except (TypeError, ValueError):
+		return []
+	out = []
+	for param in signature.parameters.values():
+		if param.name == "self" or param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
+			continue
+		required = param.default is param.empty
+		default = None
+		if not required:
+			try:
+				json.dumps(param.default)
+				default = param.default
+			except (TypeError, ValueError):
+				pass
+		out.append({"name": param.name, "required": required, "default": default})
+	return out
+
+
+def _description(fn):
+	doc = inspect.getdoc(fn) or ""
+	return doc.strip().splitlines()[0] if doc.strip() else ""
+
+
+def _action(name, kind, method, fn):
+	return {
+		"name": name,
+		"kind": kind,
+		"method": method,
+		"parameters": _parameters(fn),
+		"description": _description(fn),
+		"http_methods": list(frappe.allowed_http_methods_for_whitelisted_func.get(fn) or []),
+	}
+
+
+def _controller_module(meta):
+	if meta.custom:
+		return None
+	from frappe.modules import load_doctype_module
+
+	try:
+		return load_doctype_module(meta.name, meta.module)
+	except ImportError:
+		return None
+
+
+def _doc_method_paths(cls, method, fn):
+	"""Dotted paths a document method is known by: on the controller class and where it is defined."""
+	return {f"{cls.__module__}.{cls.__name__}.{method}", f"{fn.__module__}.{fn.__qualname__}"}
+
+
+def _doc_method(cls, method, whitelisted=None):
+	"""The plain function behind a whitelisted, unblocked controller method, or None."""
+	if not isinstance(method, str) or not IDENTIFIER_RE.match(method):
+		return None  # also refuses _private and __dunder__ names
+	attr = inspect.getattr_static(cls, method, None)
+	if attr is None or isinstance(attr, staticmethod | classmethod | property):
+		return None
+	fn = getattr(attr, "__func__", attr)
+	if not inspect.isfunction(fn) or fn.__module__ in GENERIC_MODULES:
+		return None
+	if whitelisted is None:
+		whitelisted = _whitelisted()
+	if fn not in whitelisted:
+		return None
+	if any(is_method_blocked(path) for path in _doc_method_paths(cls, method, fn)):
+		return None
+	return fn
+
+
+def list_actions(*, doctype):
+	meta = check_doctype(doctype, "read")
+	module = _controller_module(meta)
+	cls = get_controller(meta.name)
+	# importing the controller registers its functions in frappe.whitelisted: snapshot afterwards
+	whitelisted = _whitelisted()
+	actions = []
+	if module is not None:
+		for name, fn in sorted(vars(module).items()):
+			if not inspect.isfunction(fn) or fn.__module__ != module.__name__ or fn not in whitelisted:
+				continue
+			dotted = f"{module.__name__}.{name}"
+			if is_method_blocked(dotted) or is_protected_module(fn.__module__):
+				continue
+			actions.append(_action(name, "module", dotted, fn))
+
+	# run_action refuses document methods of a write-blocked DocType
+	for name in [] if is_write_blocked(meta.name) else sorted(dir(cls)):
+		fn = _doc_method(cls, name, whitelisted)
+		if fn is not None:
+			actions.append(_action(name, "document", name, fn))
+
+	return jsonable({"doctype": meta.name, "actions": actions})
+
+
+# ---------------------------------------------------------------- execution
+
+
+def _clean_args(action_args):
+	if action_args is None:
+		return {}
+	if not isinstance(action_args, dict):
+		raise ToolError(_("args must be an object"))
+	check_action_args(action_args)
+	return {k: v for k, v in action_args.items() if k not in DROPPED_ARGS}
+
+
+def _refuse_blocked(doctype):
+	if is_blocked(doctype):
+		raise ToolError(_("DocType {0} is not available to Claude").format(doctype))
+
+
+def _doc_dict(doc):
+	_refuse_blocked(doc.doctype)
+	check_document_references(frappe.get_meta(doc.doctype), doc)
+	return stripped_document(doc)
+
+
+def _convert(value, known=None, depth=0):
+	"""Documents (also nested in lists / dicts / iterators) become stripped dicts; blocked DocTypes
+	are refused. `known` caches which `doctype` values name a DocType during one conversion."""
+	if known is None:
+		known = {}
+	if depth > 20:
+		raise ToolError(_("The action returned a value nested too deeply"))
+	if isinstance(value, BaseDocument):
+		return _doc_dict(value)
+	if isinstance(value, dict):
+		doctype = value.get("doctype")
+		if isinstance(doctype, str):
+			_refuse_blocked(doctype)
+		out = {k: _convert(v, known, depth + 1) for k, v in value.items()}
+		if isinstance(doctype, str):
+			if doctype not in known:
+				known[doctype] = bool(canonical_name("DocType", doctype))
+			if known[doctype]:
+				out = strip_secrets(doctype, out)
+		return out
+	if isinstance(value, str | bytes | bytearray):
+		return value
+	if isinstance(value, Iterable):
+		# lists, tuples, sets, generators, dict views, ...: materialise so every item is converted
+		return [_convert(v, known, depth + 1) for v in value]
+	return value
+
+
+def _messages():
+	"""Success messages of the action (msgprint), HTML stripped and de-duplicated; then cleared."""
+	seen, out = set(), []
+	for message in _logged_messages():
+		if message not in seen:
+			seen.add(message)
+			out.append(message)
+	frappe.clear_messages()
+	return out
+
+
+def _check_binding(fn, label, *args, **kwargs):
+	"""Refuse a call whose arguments do not fit `fn`'s signature, before it runs (a TypeError from
+	inside the function would be reported as an internal error)."""
+	try:
+		signature = inspect.signature(fn)
+	except (TypeError, ValueError):
+		return
+	try:
+		signature.bind(*args, **kwargs)
+	except TypeError:
+		params = ", ".join(str(p) for p in signature.parameters.values())
+		raise ToolError(_("Wrong arguments for {0}: expected ({1})").format(label, params)) from None
+
+
+def _call_module(method, args):
+	fn = resolve_method(method)
+	# call the checked object itself (no second lookup by name); get_newargs drops unknown kwargs
+	# and ignore_permissions / flags, as frappe.call does
+	newargs = frappe.get_newargs(fn, args)
+	_check_binding(fn, method, **newargs)
+	return fn(**newargs)
+
+
+def _call_document(doctype, name, doc_method, args, audit_method):
+	meta = check_doctype(doctype, "read")
+	check_write_blocked(meta.name)
+	doc = _load(meta, name, "read")
+	cls = type(doc)
+	if isinstance(doc_method, str) and IDENTIFIER_RE.match(doc_method):
+		audit_method["value"] = f"{cls.__module__}.{cls.__name__}.{doc_method}"
+	refusal = ToolError(_("{0} is not an allowed action").format(repr(doc_method)))
+	fn = _doc_method(cls, doc_method)
+	if fn is None:
+		raise refusal
+	bound = getattr(doc, doc_method, None)
+	# an instance attribute must not shadow the checked function
+	if getattr(bound, "__func__", None) is not fn:
+		raise refusal
+	params = list(inspect.signature(bound).parameters)
+	# the same argument passing as frappe.handler.run_doc_method
+	if not params:
+		_check_binding(bound, doc_method)
+		result = doc.run_method(doc_method)
+	elif "args" in params:
+		_check_binding(bound, doc_method, args)
+		result = doc.run_method(doc_method, args)
+	else:
+		newargs = frappe.get_newargs(bound, args)
+		_check_binding(bound, doc_method, **newargs)
+		result = doc.run_method(doc_method, **newargs)
+	return doc, result
+
+
+def _is_draft(docstatus):
+	return docstatus in (None, 0)
+
+
+def _save_new(doc, values, logged_args):
+	"""Insert the unsaved document an action returned (e.g. a mapper) as a draft.
+
+	The document is rebuilt from its plain data, as the UI round-trip does, so that flags the
+	mapper set (ERPNext sets ignore_permissions) cannot weaken the insert. Field guards apply to the
+	caller's `values` only; mapper-populated fields come from Frappe itself.
+	"""
+	if not isinstance(doc, Document) or not doc.is_new():
+		raise ToolError(_("save=true needs an action that returns a new, unsaved document"))
+	_refuse_blocked(doc.doctype)
+	if isinstance(values, dict) and canonical_name("DocType", doc.doctype):
+		logged_args["values"] = redact(strip_secrets(doc.doctype, copy.deepcopy(values)))
+	if not _is_draft(doc.docstatus) or not all(_is_draft(row.docstatus) for row in doc.get_all_children()):
+		raise ToolError(_("save=true only inserts drafts; the action returned a submitted document"))
+	meta = _check_doctype(doc.doctype, "create")
+	_not_single(meta)
+	clean = _clean_values(meta, values)
+
+	new_doc = frappe.get_doc(json.loads(frappe.as_json(doc.as_dict())))
+	for target in (new_doc, *new_doc.get_all_children()):
+		target.flags = frappe._dict()
+	# an action may also have set the global flag; never insert with it
+	frappe.flags.ignore_permissions = False
+	_apply(new_doc, clean)
+	check_document_references(meta, new_doc)
+	new_doc.insert(ignore_permissions=False, ignore_links=False, ignore_mandatory=False)
+	return new_doc
+
+
+def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=None, save=False, values=None):
+	module_form = method is not None
+	document_form = doctype is not None or name is not None or doc_method is not None
+	audit_method = {"value": method if module_form else doc_method}
+
+	call_args = {
+		"method": method,
+		"doctype": doctype,
+		"name": name,
+		"doc_method": doc_method,
+		"args": redact(args),
+		"save": save,
+		"values": redact(values),
+	}
+	logged_args = {k: v for k, v in call_args.items() if v not in (None, False)}
+
+	# an action may leave frappe.flags.ignore_permissions on: never let it outlive the call
+	prior_ignore_permissions = frappe.flags.ignore_permissions
+
+	def work():
+		if module_form == document_form or (document_form and not (doctype and name and doc_method)):
+			raise ToolError(_("Pass either method, or doctype + name + doc_method"))
+		if values is not None and not save:
+			raise ToolError(_("values can only be given with save=true"))
+		clean_args = _clean_args(args)
+		if module_form:
+			source, result = None, _call_module(method, clean_args)
+		else:
+			source, result = _call_document(doctype, name, doc_method, clean_args, audit_method)
+		# convert / save the result with the caller's permissions, not the action's
+		frappe.flags.ignore_permissions = prior_ignore_permissions
+		comments = [(source, f"Ran {doc_method}")] if source is not None else []
+		if save:
+			created = _save_new(result, values, logged_args)
+			comments.append((created, "Created"))
+			converted = _result(created)
+		else:
+			converted = jsonable(_convert(result))
+		# over the cap the call fails and is rolled back, so nothing changes unseen
+		output = check_result_size({"result": converted, "messages": _messages()})
+		return None, comments, output
+
+	def summarize(output):
+		if save:
+			created = output["result"]
+			logged = {"name": created.get("name"), "docstatus": created.get("docstatus")}
+			return created.get("doctype"), created.get("name"), logged
+		return doctype, name, None
+
+	try:
+		return _run(
+			"run_action",
+			call_args,
+			work,
+			method=lambda: audit_method["value"],
+			logged_args=logged_args,
+			summarize=summarize,
+		)
+	finally:
+		frappe.flags.ignore_permissions = prior_ignore_permissions
+
+
+# ---------------------------------------------------------------- registry
+
+ACTION_TOOLS = {
+	"list_actions": {
+		"func": list_actions,
+		"description": (
+			"List the UI actions (buttons such as 'Make Sales Invoice') available for a DocType: "
+			"whitelisted functions of its controller module (kind 'module', run with run_action "
+			"method=<method>) and whitelisted methods of its documents (kind 'document', run with "
+			"run_action doctype + name + doc_method=<method>). Changes nothing."
+		),
+		"inputSchema": schema(
+			{"doctype": {"type": "string", "description": "Exact DocType name, e.g. 'Sales Order'"}},
+			["doctype"],
+		),
+		"annotations": READ_ANNOTATIONS,
+	},
+	"run_action": {
+		"func": run_action,
+		"description": (
+			"Run a whitelisted Frappe function as you, like pressing a button in the UI. Either "
+			"method (dotted path, e.g. 'erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice') "
+			"or doctype + name + doc_method (a whitelisted method of that document), plus args. "
+			"Returns {result, messages}: the function's result and the messages it showed. "
+			"Mapper actions (make_sales_invoice, get_payment_entry, ...) return a new unsaved document: "
+			"pass save=true (optionally with values to change fields first) to insert it as a draft; "
+			"create_document refuses the mapper-only fields, so save it here. " + RETRY_HINT
+		),
+		"inputSchema": schema(
+			{
+				"method": {"type": "string", "description": "Dotted path of a whitelisted function"},
+				"doctype": {"type": "string", "description": "Exact DocType name (document form)"},
+				"name": {"type": "string", "description": "Exact document name (document form)"},
+				"doc_method": {
+					"type": "string",
+					"description": "Whitelisted document method (document form)",
+				},
+				"args": {"type": "object", "description": "Keyword arguments for the function or method"},
+				"save": {
+					"type": "boolean",
+					"description": "Insert the new unsaved document the action returns, as a draft",
+				},
+				"values": {
+					"type": "object",
+					"description": "With save=true: field values to set on the returned document before saving",
+				},
+			}
+		),
+		"annotations": WRITE_ANNOTATIONS,
+	},
+}

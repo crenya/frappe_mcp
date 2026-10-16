@@ -58,6 +58,54 @@
    "hidden": 1,
    "read_only": 1,
    "description": "Default blocked DocTypes already added once (one per line). Removed entries are not re-added."
+  },
+  {
+   "fieldname": "write_section",
+   "fieldtype": "Section Break",
+   "label": "Write Access"
+  },
+  {
+   "fieldname": "allow_write",
+   "fieldtype": "Check",
+   "label": "Allow Write",
+   "default": "0",
+   "description": "Master switch for write tools and run_action. Off by default."
+  },
+  {
+   "fieldname": "write_allowed_roles",
+   "fieldtype": "Table",
+   "label": "Write Allowed Roles",
+   "options": "MCP Allowed Role",
+   "description": "Leave empty to allow any user allowed to use MCP (still subject to Frappe permissions)."
+  },
+  {
+   "fieldname": "write_blocked_doctypes",
+   "fieldtype": "Table",
+   "label": "Write Blocked DocTypes",
+   "options": "MCP Blocked DocType",
+   "description": "DocTypes Claude may read but never create, change, submit, cancel, amend or delete."
+  },
+  {
+   "fieldname": "blocked_methods",
+   "fieldtype": "Small Text",
+   "label": "Blocked Methods",
+   "description": "One dotted path per line; an entry ending in .* blocks every method under that prefix."
+  },
+  {
+   "fieldname": "seeded_blocked_methods",
+   "fieldtype": "Small Text",
+   "label": "Seeded Blocked Methods",
+   "hidden": 1,
+   "read_only": 1,
+   "description": "Default blocked methods already added once (one per line). Removed entries are not re-added."
+  },
+  {
+   "fieldname": "seeded_write_blocked",
+   "fieldtype": "Small Text",
+   "label": "Seeded Write Blocked",
+   "hidden": 1,
+   "read_only": 1,
+   "description": "Default write-blocked DocTypes already added once (one per line). Removed entries are not re-added."
   }
  ],
  "doctype": "DocType",
@@ -68,7 +116,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-16 10:00:00.000000",
- "modified": "2026-10-16 18:00:00.000000",
+ "modified": "2026-10-16 23:30:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",
@@ -80,6 +128,13 @@
   "allowed_roles",
   "blocked_doctypes",
   "allowed_redirect_uris",
-  "seeded_blocked_defaults"
+  "seeded_blocked_defaults",
+  "write_section",
+  "allow_write",
+  "write_allowed_roles",
+  "write_blocked_doctypes",
+  "blocked_methods",
+  "seeded_blocked_methods",
+  "seeded_write_blocked"
  ]
 }

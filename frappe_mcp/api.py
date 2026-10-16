@@ -14,14 +14,15 @@ from frappe import _
 from werkzeug.wrappers import Response
 
 import frappe_mcp
+from frappe_mcp import audit
 from frappe_mcp.guards import ToolError
 from frappe_mcp.oauth import www_authenticate_header
 from frappe_mcp.settings import get_settings
 from frappe_mcp.tools import TOOLS, call_tool
+from frappe_mcp.utils import RETRY_HINT
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
-MAX_LOGGED_ARGS = 2000
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -31,11 +32,13 @@ INTERNAL_ERROR = -32603
 SERVER_ERROR = -32000
 
 INSTRUCTIONS = (
-	"This is a read-only connector to the user's Frappe/ERPNext system: it can look up, search, "
-	"count, aggregate and report on records but never create, change or delete anything. Every "
-	"result respects the signed-in user's own permissions, so data they may not read is simply not "
-	"returned. Call describe_doctype before filtering or selecting fields on a DocType you are not "
-	"familiar with, and use list_doctypes / list_reports to discover what is available."
+	"This connector works on the user's Frappe/ERPNext system as the signed-in user, limited by "
+	"their own permissions. Read tools look up, search, count, aggregate and report on records. "
+	"When an administrator has enabled writes, document tools can also create, update, submit, "
+	"cancel, amend and delete documents; every change is real, audited and shown on the "
+	"document's timeline, so confirm the intent before posting or cancelling. Call "
+	"describe_doctype (and get_new_document_defaults before creating) on a DocType you are not "
+	"familiar with, and use list_doctypes / list_reports to discover what is available. " + RETRY_HINT
 )
 
 
@@ -164,8 +167,7 @@ def _tool_definition(name, spec):
 		"inputSchema": spec["inputSchema"],
 		"annotations": {
 			"title": spec.get("title") or name.replace("_", " ").title(),
-			"readOnlyHint": True,
-			"openWorldHint": False,
+			**spec["annotations"],
 		},
 	}
 
@@ -182,6 +184,7 @@ def _tools_call(settings, user, msg_id, params):
 
 	started = time.monotonic()
 	row_count = None
+	frappe.flags.frappe_mcp_write_logged = False
 	try:
 		output = call_tool(name, arguments)
 		# round-trip so that structuredContent is guaranteed plain JSON
@@ -200,18 +203,24 @@ def _tools_call(settings, user, msg_id, params):
 		result = {"content": [{"type": "text", "text": error}], "isError": True}
 		status = "Error"
 
-	if settings.log_requests:
-		_log(
+	# write tools and run_action log every attempt themselves (audit.log_write): no second row,
+	# unless the call was refused before reaching the tool (e.g. a bad argument)
+	if settings.log_requests and not (_is_write_tool(name) and frappe.flags.frappe_mcp_write_logged):
+		audit.insert_log(
 			user=user,
 			method="tools/call",
 			tool=name,
-			arguments=_truncate(json.dumps(arguments, default=str, ensure_ascii=False)),
+			arguments=audit.json_field(audit.redact(arguments)),
 			status=status,
 			row_count=row_count,
 			duration_ms=int((time.monotonic() - started) * 1000),
 			error=error,
 		)
 	return _result(msg_id, result)
+
+
+def _is_write_tool(name):
+	return TOOLS[name]["annotations"].get("readOnlyHint") is False
 
 
 def _log_denied(settings, user, raw, message):
@@ -227,33 +236,7 @@ def _log_denied(settings, user, raw, message):
 				tool = params["name"]
 	except ValueError:
 		pass
-	_log(user=user, method=method, tool=tool, status="Denied", error=message)
-
-
-def _log(**fields):
-	"""Write an MCP Request Log row; a logging failure must never break the response."""
-	try:
-		frappe.db.savepoint("frappe_mcp_log")
-	except Exception:
-		return
-	try:
-		_insert_log(**fields)
-	except Exception:
-		try:
-			frappe.db.rollback(save_point="frappe_mcp_log")
-		except Exception:
-			pass
-
-
-def _insert_log(**fields):
-	for key in ("method", "tool", "error"):
-		if fields.get(key):
-			fields[key] = _truncate(str(fields[key]), 140 if key != "error" else MAX_LOGGED_ARGS)
-	frappe.get_doc({"doctype": "MCP Request Log", **fields}).insert(ignore_permissions=True)
-
-
-def _truncate(text, limit=MAX_LOGGED_ARGS):
-	return text if len(text) <= limit else text[: limit - 3] + "..."
+	audit.insert_log(user=user, method=method, tool=tool, status="Denied", error=message)
 
 
 def _result(msg_id, result):

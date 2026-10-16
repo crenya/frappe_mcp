@@ -57,6 +57,26 @@
    "fieldname": "error",
    "fieldtype": "Small Text",
    "label": "Error"
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Data",
+   "label": "Document Type"
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Data",
+   "label": "Document Name"
+  },
+  {
+   "fieldname": "action_method",
+   "fieldtype": "Data",
+   "label": "Action Method"
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "Small Text",
+   "label": "Result"
   }
  ],
  "doctype": "DocType",
@@ -67,7 +87,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-16 10:00:00.000000",
- "modified": "2026-10-16 10:00:00.000000",
+ "modified": "2026-10-16 23:30:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",
@@ -80,6 +100,10 @@
   "status",
   "row_count",
   "duration_ms",
-  "error"
+  "error",
+  "reference_doctype",
+  "reference_name",
+  "action_method",
+  "result"
  ]
 }

@@ -17,6 +17,7 @@ from werkzeug.wrappers import Request
 
 from frappe_mcp import oauth
 from frappe_mcp.settings import DEFAULT_REDIRECT_URIS
+from frappe_mcp.tools import TOOLS
 
 REGISTER_CMD = "frappe_mcp.oauth.register"
 
@@ -522,7 +523,7 @@ class TestOAuthEndToEnd(FrappeTestCase):
 
 		res = self._mcp({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, token=token["access_token"])
 		self.assertEqual(res.status_code, 200)
-		self.assertEqual(len(res.json["result"]["tools"]), 8)
+		self.assertEqual(len(res.json["result"]["tools"]), len(TOOLS))
 
 		res = self._mcp(
 			{

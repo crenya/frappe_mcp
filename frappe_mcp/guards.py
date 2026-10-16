@@ -5,12 +5,14 @@ DocType names, field names, filters, ordering and limits are validated against t
 DocType meta so that no raw SQL fragment supplied by the client is ever used.
 """
 
+import json
 import re
 
 import frappe
 from frappe import _
 
 from frappe_mcp.settings import MAX_ROWS_CAP, get_settings
+from frappe_mcp.utils import parse_json_container
 
 DEFAULT_MAX_ROWS = 200
 
@@ -330,3 +332,299 @@ def check_reference_values(meta, doc):
 			raise ToolError(
 				_("{0} {1} refers to a DocType that is not available to Claude").format(meta.name, doc.name)
 			)
+
+
+def _check_dynamic_links(meta, row):
+	"""Refuse a Dynamic Link whose DocType source field names a blocked DocType."""
+	for df in meta.fields:
+		if df.fieldtype == "Dynamic Link" and df.options and is_blocked(row.get(df.options)):
+			raise ToolError(
+				_("Field {0} of {1} refers to a DocType that is not available to Claude").format(
+					df.options, meta.name
+				)
+			)
+
+
+def check_document_references(meta, doc):
+	"""check_reference_values plus Dynamic Link pairs, on the document and on every child row."""
+	check_reference_values(meta, doc)
+	_check_dynamic_links(meta, doc)
+	for row in doc.get_all_children():
+		child_meta = frappe.get_meta(row.doctype)
+		if reference_fields(child_meta):
+			check_reference_values(child_meta, row)
+		_check_dynamic_links(child_meta, row)
+
+
+METHOD_RE = re.compile(r"^[A-Za-z_][\w.]*$")
+
+
+def write_blocked_doctypes() -> list[str]:
+	settings = get_settings()
+	return [row.document_type for row in settings.get("write_blocked_doctypes") or [] if row.document_type]
+
+
+def is_write_blocked(doctype) -> bool:
+	"""Case- and whitespace-insensitive, like `is_blocked`."""
+	key = _key(doctype)
+	return bool(key) and key in {_key(dt) for dt in write_blocked_doctypes()}
+
+
+def check_write_blocked(doctype) -> None:
+	if is_write_blocked(doctype):
+		raise ToolError(_("DocType {0} cannot be changed through Claude").format(doctype))
+
+
+def check_write_access() -> None:
+	"""Refuse unless writes are switched on and the user holds a write role (if any are configured)."""
+	settings = get_settings()
+	if not settings.allow_write:
+		raise ToolError(_("Write access is disabled in MCP Settings"))
+	roles = {row.role for row in settings.get("write_allowed_roles") or [] if row.role}
+	if roles and frappe.session.user != "Administrator" and not roles & set(frappe.get_roles()):
+		raise ToolError(_("You are not allowed to make changes through Claude"))
+
+
+def blocked_methods() -> list[str]:
+	text = get_settings().blocked_methods or ""
+	return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def is_method_blocked(dotted: str) -> bool:
+	"""Exact match, or prefix match for entries ending in `.*`. Case-sensitive."""
+	if not isinstance(dotted, str):
+		return False
+	for entry in blocked_methods():
+		if entry.endswith(".*"):
+			if dotted.startswith(entry[:-1]):
+				return True
+		elif dotted == entry:
+			return True
+	return False
+
+
+def resolve_method(dotted: str):
+	"""Return the function behind a whitelisted, unblocked method path; otherwise raise ToolError.
+
+	Callers must run exactly the returned object (never resolve `dotted` again), so that what was
+	checked is what runs.
+	"""
+	refusal = ToolError(_("{0} is not an allowed action").format(repr(dotted)))
+	if not isinstance(dotted, str) or not METHOD_RE.match(dotted):
+		raise refusal
+	if is_method_blocked(dotted):
+		raise refusal
+	messages = list(frappe.local.message_log)
+	try:
+		fn = frappe.get_attr(dotted)
+		if not callable(fn):
+			raise refusal
+		frappe.is_whitelisted(fn)
+	except Exception:
+		raise refusal from None
+	finally:
+		frappe.local.message_log = messages
+	# the resolved path may differ from the requested one (aliases): check it too
+	module = getattr(fn, "__module__", "") or ""
+	real = f"{module}.{getattr(fn, '__name__', '')}"
+	if is_method_blocked(real) or is_protected_module(module):
+		raise refusal
+	return fn
+
+
+def _controller_package(doctype) -> str | None:
+	"""Dotted package of a DocType's controller (`<app>.<module>.doctype.<scrubbed name>`)."""
+	from frappe.modules.utils import get_doctype_module, get_module_app
+
+	try:
+		module = get_doctype_module(doctype)
+		return (
+			f"{frappe.scrub(get_module_app(module))}.{frappe.scrub(module)}.doctype.{frappe.scrub(doctype)}"
+		)
+	except Exception:
+		return None
+
+
+def protected_packages() -> frozenset:
+	"""Controller packages of the blocked and write-blocked DocTypes, cached per request for the
+	current lists."""
+	doctypes = tuple(sorted({*blocked_doctypes(), *write_blocked_doctypes()}))
+	cached = getattr(frappe.local, "frappe_mcp_protected_packages", None)
+	if cached and cached[0] == doctypes:
+		return cached[1]
+	packages = frozenset(pkg for pkg in (_controller_package(dt) for dt in doctypes) if pkg)
+	frappe.local.frappe_mcp_protected_packages = (doctypes, packages)
+	return packages
+
+
+def is_protected_module(module: str) -> bool:
+	"""True for a Python module inside the controller package of a blocked or write-blocked DocType:
+	its whitelisted functions act on that DocType outside the document tools' guards."""
+	if not isinstance(module, str) or not module:
+		return False
+	return any(module == p or module.startswith(p + ".") for p in protected_packages())
+
+
+def check_method(dotted: str) -> str:
+	"""Return `dotted` if it is a whitelisted, unblocked method path; otherwise raise ToolError."""
+	resolve_method(dotted)
+	return dotted
+
+
+# argument names that hold a DocType name, at any depth of the arguments
+ACTION_DOCTYPE_KEYS = {
+	"doctype",
+	"dt",
+	"document_type",
+	"reference_doctype",
+	"ref_doctype",
+	"from_doctype",
+	"to_doctype",
+	"parenttype",
+	"link_doctype",
+	"reference_type",
+}
+# arguments that dispatchers (make_mapped_doc, search_link's query, get_all_nodes, ...) call by name
+ACTION_METHOD_KEYS = {"method", "query", "cmd", "tree_method"}
+MAX_ARG_DEPTH = 10
+
+
+def _doctype_values(value):
+	"""The strings a doctype-like argument names: itself, or the items / keys and values of it."""
+	if isinstance(value, str):
+		return [value]
+	if isinstance(value, list | tuple):
+		return [v for v in value if isinstance(v, str)]
+	if isinstance(value, dict):
+		return [v for v in (*value.keys(), *value.values()) if isinstance(v, str)]
+	return []
+
+
+def _scan_doctype_args(value, depth=0):
+	"""Refuse a doctype-like key naming a blocked DocType anywhere in `value`: nested dicts and lists,
+	and strings holding a JSON object / array (Frappe parses those for dict / list arguments)."""
+	if depth > MAX_ARG_DEPTH:
+		raise ToolError(_("Arguments are nested too deeply"))
+	if isinstance(value, str):
+		parsed = parse_json_container(value)
+		if parsed is not None:
+			_scan_doctype_args(parsed, depth + 1)
+		return
+	if isinstance(value, dict):
+		for key, item in value.items():
+			if key in ACTION_DOCTYPE_KEYS:
+				for name in _doctype_values(item):
+					if is_blocked(name):
+						raise ToolError(_("DocType {0} is not available to Claude").format(name))
+			_scan_doctype_args(item, depth + 1)
+	elif isinstance(value, list | tuple):
+		for item in value:
+			_scan_doctype_args(item, depth + 1)
+
+
+def check_action_args(action_args: dict) -> None:
+	"""Refuse a run_action call whose doctype-like argument (at any depth, also inside JSON strings)
+	names a blocked DocType, or whose top-level method-like argument is a dotted path that is not an
+	allowed action.
+
+	Dispatchers (make_mapped_doc, search_link's query, get_all_nodes' tree_method, ...) call that
+	path on our behalf, after Frappe's override_whitelisted_methods hook, so the overridden path gets
+	the full resolve_method check (whitelist, blocklist, alias). Values without a dot cannot name a
+	function. The doctype scan is best-effort: a function may take a DocType under any other name.
+	"""
+	if not isinstance(action_args, dict):
+		return
+	_scan_doctype_args(action_args)
+	for key, value in action_args.items():
+		if key in ACTION_METHOD_KEYS and isinstance(value, str) and "." in value:
+			if is_method_blocked(value):
+				raise ToolError(_("{0} is not an allowed action").format(repr(value)))
+			# both the path as given and the one Frappe's override hook turns it into must be allowed
+			resolve_method(value)
+			resolve_method(frappe.override_whitelisted_method(value))
+
+
+MAX_RESULT_CHARS = 256 * 1024
+
+
+def check_result_size(value):
+	"""Return `value` unless its JSON encoding exceeds MAX_RESULT_CHARS; then raise ToolError."""
+	size = len(json.dumps(value, default=str, ensure_ascii=False))
+	if size > MAX_RESULT_CHARS:
+		raise ToolError(
+			_("Result too large ({0} KB); narrow the request (filters/limit/fields)").format(-(-size // 1024))
+		)
+	return value
+
+
+def stripped_document(doc) -> dict:
+	"""The document as a dict the user may read: field-level read permissions applied, internal
+	`__` keys and Password fields (and blocked child tables) removed."""
+	if hasattr(doc, "apply_fieldlevel_read_permissions"):
+		doc.apply_fieldlevel_read_permissions()
+	data = doc.as_dict()
+	for key in [k for k in data if k.startswith("__")]:
+		data.pop(key)
+	return strip_secrets(doc.doctype, data)
+
+
+# Frappe exceptions whose message is meant for the user (bad input, missing permission, stale doc)
+EXPECTED_ERRORS = (frappe.ValidationError, frappe.NameError, frappe.PermissionError)
+
+
+def _plain(text) -> str:
+	from frappe.utils import strip_html
+
+	return strip_html(str(text or "")).strip()
+
+
+def _logged_messages() -> list[str]:
+	out = []
+	for entry in frappe.local.message_log or []:
+		if isinstance(entry, str):
+			try:
+				entry = frappe.parse_json(entry)
+			except Exception:
+				entry = {"message": entry}
+		message = entry.get("message") if isinstance(entry, dict) else entry
+		if isinstance(message, list | tuple):
+			out.extend(_plain(m) for m in message)
+		else:
+			out.append(_plain(message))
+	return [m for m in out if m]
+
+
+def _join(parts) -> str:
+	seen, out = set(), []
+	for part in parts:
+		part = (part or "").strip()
+		key = part.rstrip(".").lower()
+		if part and key not in seen:
+			seen.add(key)
+			out.append(part)
+	return " ".join(p if p.endswith((".", "!", "?", ":")) else p + "." for p in out)
+
+
+def to_tool_error(exc, tool) -> ToolError:
+	"""Turn any exception raised by a tool into a client-safe ToolError and clear Frappe's messages.
+
+	Validation-type errors keep Frappe's (HTML-stripped) text plus the `frappe.message_log` messages,
+	so Claude can correct the input and retry. Anything unexpected is logged to Error Log and
+	reported generically. Must be called inside the `except` block that caught `exc`.
+	"""
+	try:
+		if isinstance(exc, ToolError):
+			return exc
+		if isinstance(exc, frappe.PermissionError):
+			# not message_log: permission check logs can name linked values the user may not read
+			detail = _join([_plain(frappe.flags.get("error_message")), _plain(exc)])
+			return ToolError(_("No permission") + (": " + detail if detail else ""))
+		if isinstance(exc, frappe.DoesNotExistError):
+			return ToolError(_("Not found: {0}").format(_join([_plain(exc), *_logged_messages()])))
+		if isinstance(exc, EXPECTED_ERRORS):
+			return ToolError(_join([_plain(exc), *_logged_messages()]) or _("Invalid request"))
+		frappe.log_error(title="frappe_mcp tool error")
+		return ToolError(_("Internal error while running {0}").format(tool))
+	finally:
+		frappe.clear_messages()
+		frappe.flags.error_message = None

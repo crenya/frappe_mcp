@@ -2,7 +2,7 @@ app_name = "frappe_mcp"
 app_title = "Frappe MCP"
 app_publisher = "sammish"
 app_description = (
-	"Read-only MCP connector so Claude can query Frappe / ERPNext with each user's own permissions"
+	"MCP connector so Claude can read and act in Frappe / ERPNext with each user's own permissions"
 )
 app_email = "sammish.thundiyil@gmail.com"
 app_license = "mit"

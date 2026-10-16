@@ -1,10 +1,10 @@
 # Frappe MCP
 
-Version 0.1.0 · Frappe v15 · MIT
+Version 0.2.0 · Frappe v15 · MIT
 
-Read-only [MCP](https://modelcontextprotocol.io) connector so Claude can query Frappe / ERPNext with each user's own permissions.
+[MCP](https://modelcontextprotocol.io) connector so Claude can query and, when you allow it, work in Frappe / ERPNext with each user's own permissions.
 
-Users on claude.ai (Pro, Max, Team, Enterprise) add your site as a custom connector, sign in with their normal ERPNext login through OAuth, and then ask Claude questions such as "show me overdue sales invoices for customer X". Every query runs as that user, so roles, user permissions and field-level permissions apply exactly as in the desk. Nothing is written: the connector exposes read-only tools only.
+Users on claude.ai (Pro, Max, Team, Enterprise) add your site as a custom connector, sign in with their normal ERPNext login through OAuth, and then ask Claude questions such as "show me overdue sales invoices for customer X". Every call runs as that user, so roles, user permissions and field-level permissions apply exactly as in the desk. Out of the box the connector is read-only; switch on **Allow Write** in MCP Settings to let Claude create, change, submit, cancel, amend and delete documents and press UI buttons such as *Make Sales Invoice* (see [Write & actions](#write--actions)).
 
 ## Requirements
 
@@ -59,16 +59,91 @@ Fallback if dynamic registration fails: create an **OAuth Client** manually (gra
 | `aggregate` | Grouped counts / sums / averages / min / max |
 | `list_reports` | Reports the user may run |
 | `run_report` | Run a Query or Script report with filters |
+| `get_new_document_defaults` | Default values a new document of a DocType would get |
+| `create_document` | Create a draft document (child tables as lists of rows) |
+| `update_document` | Change a draft, or the "allow on submit" fields of a submitted document |
+| `submit_document` | Submit a draft |
+| `cancel_document` | Cancel a submitted document |
+| `amend_document` | Create the amended draft of a cancelled document |
+| `delete_document` | Delete a document (Frappe refuses submitted ones) |
+| `list_actions` | UI actions (whitelisted functions and document methods) of a DocType |
+| `run_action` | Run a whitelisted function or document method, like pressing a button |
 
-## Read-only guarantees
+The first eight tools, `get_new_document_defaults` and `list_actions` only read. The others are write tools: they are refused unless **Allow Write** is ticked, and claude.ai asks the user before running them (they are marked as non-read-only and destructive).
 
-- Only the eight tools above exist; none creates, updates, submits, cancels or deletes anything.
+## Read guarantees
+
 - All reads go through Frappe permission checks as the signed-in user.
 - Blocked doctypes, row caps and role restrictions from MCP Settings are enforced server side.
+- With **Allow Write** off (the default) no tool creates, updates, submits, cancels or deletes anything.
+
+## Write & actions
+
+### Enabling
+
+Open **MCP Settings**, section **Write Access**:
+
+- **Allow Write**: master switch for every write tool and `run_action`. Off by default; while it is off they fail with "Write access is disabled in MCP Settings" and read tools work as before.
+- **Write Allowed Roles**: only users holding one of these roles may write through Claude. Left empty, every user allowed to use the connector may (still limited by their own Frappe permissions). Example: `Accounts User` to let only accountants post.
+- **Write Blocked DocTypes**: readable by Claude but never created, changed, submitted, cancelled, amended or deleted through it. Seeded with the DocTypes that configure the system itself (System Settings, DocType, Custom Field, Property Setter, Role, Server Script, Client Script, Workflow, Print Format, Report, Notification, Workspace, Page, Custom HTML Block, File, ...). The read **Blocked DocTypes** apply to writes and actions too. `run_action` also refuses every function defined in the controller package of a blocked or write-blocked DocType (for example `frappe.custom.doctype.custom_field.*` while Custom Field is write-blocked).
+- **Blocked Methods**: dotted paths `run_action` refuses, one per line; an entry ending in `.*` blocks a whole prefix. Seeded with users, roles and permissions, backups, data import/export, renaming, bulk update, scheduler and RQ jobs, System Settings, OAuth and this app, plus the generic dispatchers that would bypass these guards: `frappe.client.*`, `frappe.desk.form.*`, `frappe.handler.*`, `frappe.desk.reportview.*`, `frappe.share.*`, `frappe.desk.query_report.*`, `frappe.desk.treeview.get_all_nodes`, `frappe.model.mapper.map_docs`; query helpers that take a DocType inside their arguments (`frappe.desk.doctype.dashboard_chart.*`, `frappe.desk.doctype.number_card.*`, `frappe.desk.notifications.*`); and System Console, Recorder, two-factor, LDAP / S3 / Dropbox / Google Drive settings, `frappe.core.doctype.communication.email.make` and `frappe.email.*`. Use the document tools instead of `frappe.client`. Defaults are added once, like the blocked DocTypes; an entry you remove stays removed.
+
+Every write runs as the signed-in user with Frappe's normal permission, validation and workflow checks: Claude can do what the user can do in the desk, and nothing more. The server never sets `ignore_permissions`, and documents returned by mapper actions are rebuilt without the flags the mapper set before they are saved.
+
+### Examples
+
+Create and submit a Journal Entry:
+
+```text
+create_document  doctype="Journal Entry"
+                 values={"company": "Wind Power LLC", "posting_date": "2026-10-20",
+                         "accounts": [{"account": "Bank - WP", "debit_in_account_currency": 100},
+                                      {"account": "Cash - WP", "credit_in_account_currency": 100}]}
+submit_document  doctype="Journal Entry" name="ACC-JV-2026-00001"
+```
+
+Make an invoice from a Sales Order, then take the payment. Mapper actions return a new unsaved document; `save=true` inserts it as a draft (with `values` you can change fields first):
+
+```text
+run_action  method="erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice"
+            args={"source_name": "SAL-ORD-2026-00001"} save=true
+submit_document  doctype="Sales Invoice" name="ACC-SINV-2026-00001"
+run_action  method="erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry"
+            args={"dt": "Sales Invoice", "dn": "ACC-SINV-2026-00001"} save=true
+            values={"reference_no": "UTR-123", "reference_date": "2026-10-20"}
+submit_document  doctype="Payment Entry" name="ACC-PAY-2026-00001"
+```
+
+Reconcile a bank transaction (what the Bank Reconciliation Tool does):
+
+```text
+run_action  method="erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_linked_payments"
+            args={"bank_transaction_name": "ACC-BTN-2026-00001",
+                  "document_types": ["payment_entry", "journal_entry", "exact_match"],
+                  "from_date": "2026-10-01", "to_date": "2026-10-31"}
+run_action  method="erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.reconcile_vouchers"
+            args={"bank_transaction_name": "ACC-BTN-2026-00001",
+                  "vouchers": "[{\"payment_doctype\": \"Payment Entry\", \"payment_name\": \"ACC-PAY-2026-00001\", \"amount\": 275}]"}
+```
+
+`list_actions doctype="Sales Order"` shows the buttons a DocType offers (module functions are run with `method=`, document methods with `doctype` + `name` + `doc_method`). `run_action` returns `{"result", "messages"}`, where `messages` are the alerts the action showed.
+
+### Audit
+
+Every write tool and `run_action` call is written to **MCP Request Log** (whatever **Log Requests** says), with the action method, arguments, result and status, including failed attempts (one row per call). In the logged arguments, Password fields of `values` are dropped and the values of keys that look like secrets (`password`, `secret`, `token`, `api_key`, `private_key`, also inside JSON-string arguments) are replaced by `<redacted>`; a secret passed under any other key name is logged as given. The changed document also gets a timeline comment such as "Submitted via Claude (MCP) by jane@example.com" (not for deletions). A failed call is rolled back to the state before it.
+
+### Risks
+
+- Claude's mistakes become real postings: ledger entries, stock movements, invoices, payments. Keep **Allow Write** off where you only want questions answered, restrict **Write Allowed Roles**, and leave claude.ai's per-tool approval on for write tools.
+- Corrections work as in the desk: cancel the document and amend it (`cancel_document`, `amend_document`), or create a reversing entry. Deleting is only possible for drafts and cancelled documents your role may delete.
+- Some whitelisted ERPNext / app functions check fewer permissions than the document tools, or commit the transaction themselves. They are just as reachable from the desk and REST API by the same user, so the connector adds no new exposure, but review **Blocked Methods** for functions you do not want Claude to run.
+- `run_action` keeps blocked DocTypes out of module functions on a best-effort basis: it scans the arguments (also nested and JSON-string ones) for DocType-like keys such as `doctype`, `document_type`, `reference_doctype`, `parenttype`, and checks dispatcher arguments (`method`, `query`, `cmd`, `tree_method`). A function that takes a DocType under another argument name is not caught: add module paths that reach sensitive data to **Blocked Methods**.
+- If a write call times out or returns nothing, the change may still have been made: search for the document before retrying (Claude is told to do so).
+- Review **MCP Request Log** and the document timelines regularly.
 
 ## Audit log
 
-When **Log requests** is ticked in MCP Settings, **MCP Request Log** stores every `tools/call` (user, tool, arguments, status, row count, duration, error) and every denied request from a signed-in user (connector disabled, role not allowed, website user). Other MCP methods (`initialize`, `tools/list`, pings) and unauthenticated requests are not logged. The log is registered in Log Settings with 30-day retention, so old entries are cleared automatically by the Log Settings scheduled job.
+When **Log requests** is ticked in MCP Settings, **MCP Request Log** stores every `tools/call` (user, tool, arguments with secret-like keys redacted, status, row count, duration, error; write tools and `run_action` keep the single row they always write) and every denied request from a signed-in user (connector disabled, role not allowed, website user). Other MCP methods (`initialize`, `tools/list`, pings) and unauthenticated requests are not logged. The log is registered in Log Settings with 30-day retention, so old entries are cleared automatically by the Log Settings scheduled job.
 
 ## Revoking access
 
@@ -80,7 +155,7 @@ When **Log requests** is ticked in MCP Settings, **MCP Request Log** stores ever
 
 - Authentication is Frappe OAuth 2.0 (authorization code with PKCE). Dynamic Client Registration only accepts redirect URIs on the allowlist and is rate limited (10 per hour per IP, 50 per day globally).
 - Authorisation is the user's own Frappe permissions plus the MCP Settings roles and blocked doctypes.
-- The bearer token has scope `all`. "Read-only" applies to the MCP tools only: the same token can call the normal Frappe REST API as that user. Treat connector tokens as full user credentials and revoke them when no longer needed.
+- The bearer token has scope `all`. **Allow Write** applies to the MCP tools only: the same token can call the normal Frappe REST API as that user. Treat connector tokens as full user credentials and revoke them when no longer needed.
 
 ## Known limitations
 
@@ -94,12 +169,15 @@ When **Log requests** is ticked in MCP Settings, **MCP Request Log** stores ever
 - The connector URL's host must equal the site's `host_name`: the OAuth metadata `resource` is built from `host_name` and claude.ai checks that it matches the URL you entered. Redirects from `http://` to `https://` or to another host come from your proxy or Frappe Cloud, not from this app, and can make that check fail; always enter the exact HTTPS `host_name` URL.
 - Prepared reports (reports set to run in the background) can't be run through the connector and are not listed.
 - Virtual DocTypes (RQ Job, Recorder, and so on) are not exposed.
+- Submitting, cancelling or deleting a document whose child rows reference a blocked DocType (a Dynamic Link or reference field) is refused, like reading it.
+- `get_document` and `run_action` refuse results larger than 256 KB (as JSON); narrow the request. A `run_action` refused this way is rolled back.
 
 ## Production checklist
 
 - [ ] Site on HTTPS with `host_name` set to the public URL.
 - [ ] OAuth Provider Settings: Skip Authorization = Force.
 - [ ] MCP Settings: reviewed blocked doctypes, allowed roles and max rows.
+- [ ] Write access: **Allow Write** off, or on with **Write Allowed Roles**, **Write Blocked DocTypes** and **Blocked Methods** reviewed.
 - [ ] System Settings: "Show Full Error and Allow Reporting of Issues to the Developer" unticked.
 - [ ] Proxy forwards the real client IP (`X-Forwarded-For`) and strips client-supplied values.
 - [ ] Only trusted roles can run Query / Script reports.
@@ -122,7 +200,7 @@ cd apps/frappe_mcp
 pre-commit install
 ```
 
-CI (`.github/workflows/ci.yml`) installs the app on Frappe `version-15` and runs the unit tests on every push to `main` and on pull requests.
+CI (`.github/workflows/ci.yml`) installs ERPNext `version-15` and the app on Frappe `version-15`, runs `erpnext.setup.utils.before_tests`, and runs the unit tests (including the ERPNext end-to-end flows, which are skipped on sites without ERPNext) on every push to `main` and on pull requests.
 
 ## License
 

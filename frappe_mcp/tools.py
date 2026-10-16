@@ -1,4 +1,4 @@
-"""Read-only MCP tools. Each tool takes its schema arguments as keyword arguments and returns a
+"""MCP tool registry and the read-only tools. Each tool takes its schema arguments as keyword arguments and returns a
 JSON-serialisable dict.
 
 All data access runs as the session user through Frappe's permission-checked APIs
@@ -11,6 +11,7 @@ import frappe
 from frappe import _
 from frappe.permissions import get_doctypes_with_read
 
+from frappe_mcp.actions import ACTION_TOOLS
 from frappe_mcp.guards import (
 	NON_DATA_FIELDTYPES,
 	STANDARD_FIELDS,
@@ -19,26 +20,27 @@ from frappe_mcp.guards import (
 	add_reference_filters,
 	canonical_name,
 	check_doctype,
-	check_reference_values,
+	check_document_references,
+	check_result_size,
 	clamp_limit,
 	get_fieldtype,
 	is_blocked,
 	parse_order_by,
 	readable_permlevels,
 	strip_secrets,
+	stripped_document,
+	to_tool_error,
 	validate_fields,
 	validate_filters,
 )
+from frappe_mcp.utils import jsonable, schema
+from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
 
 MAX_LISTED = 300
 AGGREGATE_FUNCTIONS = ("sum", "avg", "min", "max", "count")
 NUMERIC_FIELDTYPES = {"Int", "Float", "Currency", "Percent", "Duration", "Rating"}
 ORDERABLE_FIELDTYPES = NUMERIC_FIELDTYPES | {"Date", "Datetime", "Time"}
 HIDDEN_DESCRIBE_FIELDTYPES = (NON_DATA_FIELDTYPES - TABLE_FIELDTYPES) | {"Password"}
-
-
-def _jsonable(value):
-	return json.loads(frappe.as_json(value))
 
 
 def _matches(text, search):
@@ -79,7 +81,7 @@ def list_doctypes(*, search=None, module=None):
 			truncated = True
 			break
 		out.append(row)
-	return _jsonable({"doctypes": out, "truncated": truncated})
+	return jsonable({"doctypes": out, "truncated": truncated})
 
 
 _UNSET = object()
@@ -122,7 +124,7 @@ def _describe_fields(meta, permlevels=_UNSET):
 def describe_doctype(*, doctype):
 	meta = check_doctype(doctype)
 	fields, child_tables = _describe_fields(meta)
-	return _jsonable(
+	return jsonable(
 		{
 			"name": meta.name,
 			"module": meta.module,
@@ -176,7 +178,7 @@ def search_documents(*, doctype, filters=None, fields=None, order_by=None, limit
 		limit_start=start,
 		limit_page_length=limit,
 	)
-	return _jsonable(
+	return jsonable(
 		{"doctype": doctype, "rows": rows, "count_returned": len(rows), "limit": limit, "start": start}
 	)
 
@@ -194,12 +196,8 @@ def get_document(*, doctype, name):
 	doc = frappe.get_doc(doctype, name)
 	if not doc.has_permission("read"):
 		raise ToolError(_("No permission to read {0} {1}").format(doctype, name))
-	check_reference_values(meta, doc)
-	doc.apply_fieldlevel_read_permissions()
-	data = doc.as_dict()
-	for key in [k for k in data if k.startswith("__")]:
-		data.pop(key)
-	return _jsonable(strip_secrets(doctype, data))
+	check_document_references(meta, doc)
+	return check_result_size(jsonable(stripped_document(doc)))
 
 
 def count_documents(*, doctype, filters=None):
@@ -259,7 +257,7 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 		order_by=order_by or (f"`{aliases[0]}` desc" if group_by is not None else None),
 		limit_page_length=limit,
 	)
-	return _jsonable({"doctype": doctype, "group_by": group_by, "rows": rows, "limit": limit})
+	return jsonable({"doctype": doctype, "group_by": group_by, "rows": rows, "limit": limit})
 
 
 def _report_allowed(report):
@@ -295,7 +293,7 @@ def list_reports(*, search=None, module=None):
 			break
 		row.pop("prepared_report", None)
 		out.append(row)
-	return _jsonable({"reports": out, "truncated": truncated})
+	return jsonable({"reports": out, "truncated": truncated})
 
 
 def _check_report_filters(filters):
@@ -361,7 +359,7 @@ def run_report(*, report_name, filters=None, limit=None):
 		if isinstance(row, dict):
 			rows.append({name: row.get(name) for name in column_names})
 
-	return _jsonable(
+	return jsonable(
 		{
 			"report_name": report_name,
 			"columns": [
@@ -391,34 +389,27 @@ _MODULE_SCHEMA = {"type": "string", "description": "Exact module name"}
 _DOCTYPE_SCHEMA = {"type": "string", "description": "DocType name, e.g. 'Sales Invoice'"}
 
 
-def _schema(properties, required=()):
-	return {
-		"$schema": "https://json-schema.org/draft/2020-12/schema",
-		"type": "object",
-		"properties": properties,
-		"required": list(required),
-		"additionalProperties": False,
-	}
-
-
 TOOLS = {
 	"list_doctypes": {
 		"func": list_doctypes,
+		"annotations": READ_ANNOTATIONS,
 		"description": "List DocTypes (record types) you can read. Use to discover what data exists.",
-		"inputSchema": _schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA}),
+		"inputSchema": schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA}),
 	},
 	"describe_doctype": {
 		"func": describe_doctype,
+		"annotations": READ_ANNOTATIONS,
 		"description": "Describe a DocType: its fields (name, label, type, options) and child tables.",
-		"inputSchema": _schema({"doctype": _DOCTYPE_SCHEMA}, ["doctype"]),
+		"inputSchema": schema({"doctype": _DOCTYPE_SCHEMA}, ["doctype"]),
 	},
 	"search_documents": {
 		"func": search_documents,
+		"annotations": READ_ANNOTATIONS,
 		"description": (
 			"Search records of a DocType with optional filters, fields, ordering and paging. "
 			"Fields must be plain fieldnames of the DocType (see describe_doctype)."
 		),
-		"inputSchema": _schema(
+		"inputSchema": schema(
 			{
 				"doctype": _DOCTYPE_SCHEMA,
 				"filters": _FILTERS_SCHEMA,
@@ -432,21 +423,24 @@ TOOLS = {
 	},
 	"get_document": {
 		"func": get_document,
+		"annotations": READ_ANNOTATIONS,
 		"description": "Fetch one full record (including child tables) by DocType and name.",
-		"inputSchema": _schema({"doctype": _DOCTYPE_SCHEMA, "name": {"type": "string"}}, ["doctype", "name"]),
+		"inputSchema": schema({"doctype": _DOCTYPE_SCHEMA, "name": {"type": "string"}}, ["doctype", "name"]),
 	},
 	"count_documents": {
 		"func": count_documents,
+		"annotations": READ_ANNOTATIONS,
 		"description": "Count records of a DocType matching optional filters.",
-		"inputSchema": _schema({"doctype": _DOCTYPE_SCHEMA, "filters": _FILTERS_SCHEMA}, ["doctype"]),
+		"inputSchema": schema({"doctype": _DOCTYPE_SCHEMA, "filters": _FILTERS_SCHEMA}, ["doctype"]),
 	},
 	"aggregate": {
 		"func": aggregate,
+		"annotations": READ_ANNOTATIONS,
 		"description": (
 			"Compute sum/avg/min/max/count over a DocType, optionally grouped by one field. "
 			"Result columns are named '<function>_<field>' (e.g. sum_grand_total, count_name)."
 		),
-		"inputSchema": _schema(
+		"inputSchema": schema(
 			{
 				"doctype": _DOCTYPE_SCHEMA,
 				"metrics": {
@@ -476,13 +470,15 @@ TOOLS = {
 	},
 	"list_reports": {
 		"func": list_reports,
+		"annotations": READ_ANNOTATIONS,
 		"description": "List reports you are allowed to run.",
-		"inputSchema": _schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA}),
+		"inputSchema": schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA}),
 	},
 	"run_report": {
 		"func": run_report,
+		"annotations": READ_ANNOTATIONS,
 		"description": "Run a Query or Script report with filters and return columns plus the first rows.",
-		"inputSchema": _schema(
+		"inputSchema": schema(
 			{
 				"report_name": {"type": "string"},
 				"filters": {"type": "object", "description": "Report filter values by filter fieldname"},
@@ -492,6 +488,8 @@ TOOLS = {
 		),
 	},
 }
+TOOLS.update(WRITE_TOOLS)
+TOOLS.update(ACTION_TOOLS)
 
 
 _JSON_TYPES = {
@@ -499,6 +497,7 @@ _JSON_TYPES = {
 	"integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
 	"object": lambda v: isinstance(v, dict),
 	"array": lambda v: isinstance(v, list),
+	"boolean": lambda v: isinstance(v, bool),
 }
 
 
@@ -539,25 +538,5 @@ def call_tool(name, args):
 
 	try:
 		return spec["func"](**args)
-	except ToolError:
-		frappe.clear_messages()
-		raise
-	except frappe.PermissionError:
-		frappe.clear_messages()
-		raise ToolError(_("No permission")) from None
-	except frappe.DoesNotExistError as e:
-		frappe.clear_messages()
-		raise ToolError(_("Not found: {0}").format(_clean(e))) from None
-	except frappe.ValidationError as e:
-		frappe.clear_messages()
-		raise ToolError(_clean(e) or _("Invalid request")) from None
-	except Exception:
-		frappe.clear_messages()
-		frappe.log_error(title="frappe_mcp tool error")
-		raise ToolError(_("Internal error while running {0}").format(name)) from None
-
-
-def _clean(exc):
-	from frappe.utils import strip_html
-
-	return strip_html(str(exc)).strip()
+	except Exception as e:
+		raise to_tool_error(e, name) from None

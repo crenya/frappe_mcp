@@ -89,6 +89,22 @@ DEFAULT_BLOCKED_METHODS = [
 	"frappe.desk.reportview.*",
 	"frappe.share.*",
 	"frappe.desk.query_report.*",
+	"frappe.desk.treeview.get_all_nodes",
+	"frappe.model.mapper.map_docs",
+	# run queries / counts for a DocType named inside their arguments
+	"frappe.desk.doctype.dashboard_chart.*",
+	"frappe.desk.doctype.number_card.*",
+	"frappe.desk.notifications.*",
+	# code execution, profiling, second factor, credentials, outgoing email
+	"frappe.desk.doctype.system_console.*",
+	"frappe.recorder.*",
+	"frappe.twofactor.*",
+	"frappe.integrations.doctype.ldap_settings.*",
+	"frappe.integrations.doctype.s3_backup_settings.*",
+	"frappe.integrations.doctype.dropbox_settings.*",
+	"frappe.integrations.doctype.google_drive.*",
+	"frappe.core.doctype.communication.email.make",
+	"frappe.email.*",
 ]
 
 DEFAULT_REDIRECT_URIS = [
@@ -140,4 +156,7 @@ DEFAULT_WRITE_BLOCKED = [
 	"Installed Applications",
 	"Package",
 	"Module Def",
+	"File",
+	"Custom HTML Block",
+	"Page",
 ]

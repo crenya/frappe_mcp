@@ -91,3 +91,17 @@ def set_ignore_permissions_flag(fail=False):
 	if fail:
 		frappe.throw("Action failed on purpose")
 	return {"ok": True}
+
+
+@frappe.whitelist()
+def needs_value(value, other=None):
+	"""A required argument: calling it without `value` must be refused before it runs."""
+	_only_in_tests()
+	return {"value": value, "other": other}
+
+
+@frappe.whitelist()
+def big(size):
+	"""A result of `size` characters."""
+	_only_in_tests()
+	return "x" * int(size)

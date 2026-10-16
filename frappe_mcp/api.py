@@ -19,6 +19,7 @@ from frappe_mcp.guards import ToolError
 from frappe_mcp.oauth import www_authenticate_header
 from frappe_mcp.settings import get_settings
 from frappe_mcp.tools import TOOLS, call_tool
+from frappe_mcp.utils import RETRY_HINT
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
@@ -37,7 +38,7 @@ INSTRUCTIONS = (
 	"cancel, amend and delete documents; every change is real, audited and shown on the "
 	"document's timeline, so confirm the intent before posting or cancelling. Call "
 	"describe_doctype (and get_new_document_defaults before creating) on a DocType you are not "
-	"familiar with, and use list_doctypes / list_reports to discover what is available."
+	"familiar with, and use list_doctypes / list_reports to discover what is available. " + RETRY_HINT
 )
 
 
@@ -183,6 +184,7 @@ def _tools_call(settings, user, msg_id, params):
 
 	started = time.monotonic()
 	row_count = None
+	frappe.flags.frappe_mcp_write_logged = False
 	try:
 		output = call_tool(name, arguments)
 		# round-trip so that structuredContent is guaranteed plain JSON
@@ -201,18 +203,24 @@ def _tools_call(settings, user, msg_id, params):
 		result = {"content": [{"type": "text", "text": error}], "isError": True}
 		status = "Error"
 
-	if settings.log_requests:
+	# write tools and run_action log every attempt themselves (audit.log_write): no second row,
+	# unless the call was refused before reaching the tool (e.g. a bad argument)
+	if settings.log_requests and not (_is_write_tool(name) and frappe.flags.frappe_mcp_write_logged):
 		audit.insert_log(
 			user=user,
 			method="tools/call",
 			tool=name,
-			arguments=audit.json_field(arguments),
+			arguments=audit.json_field(audit.redact(arguments)),
 			status=status,
 			row_count=row_count,
 			duration_ms=int((time.monotonic() - started) * 1000),
 			error=error,
 		)
 	return _result(msg_id, result)
+
+
+def _is_write_tool(name):
+	return TOOLS[name]["annotations"].get("readOnlyHint") is False
 
 
 def _log_denied(settings, user, raw, message):

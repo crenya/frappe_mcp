@@ -1,3 +1,5 @@
+import json
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -20,8 +22,9 @@ class TestActions(FrappeTestCase):
 		settings = frappe.get_doc("MCP Settings")
 		orig = (settings.allow_write, settings.blocked_methods)
 		self.addCleanup(self._settings, allow_write=orig[0], blocked_methods=orig[1])
-		# the test fixtures live in frappe_mcp.*, which the defaults block
-		methods = [m for m in DEFAULT_BLOCKED_METHODS if m != "frappe_mcp.*"]
+		# the test fixtures live in frappe_mcp.*, and the Email Group actions used below in
+		# frappe.email.*: the defaults block both
+		methods = [m for m in DEFAULT_BLOCKED_METHODS if m not in ("frappe_mcp.*", "frappe.email.*")]
 		self._settings(allow_write=1, blocked_methods="\n".join(methods))
 
 	def _settings(self, **values):
@@ -430,6 +433,118 @@ class TestActions(FrappeTestCase):
 		for method in ("frappe_mcp.api.mcp", f"{FIXTURES}.echo"):
 			with self.assertRaisesRegex(ToolError, "not an allowed action", msg=method):
 				_call("run_action", method=method)
+
+	# ------------------------------------------------------------ final review exploits
+
+	def _unblock(self, *methods):
+		lines = (frappe.get_doc("MCP Settings").blocked_methods or "").splitlines()
+		self._settings(blocked_methods="\n".join(m for m in lines if m not in methods))
+
+	def test_tree_method_dispatcher_refused(self):
+		args = {
+			"doctype": "ToDo",
+			"label": "x",
+			"parent": '["name", "owner"]',
+			"tree_method": "frappe.client.get_list",
+		}
+		with self.assertRaisesRegex(ToolError, "not an allowed action"):
+			_call("run_action", method="frappe.desk.treeview.get_all_nodes", args=args)
+		# with get_all_nodes unblocked, tree_method itself is checked like method / query
+		self._unblock("frappe.desk.treeview.get_all_nodes")
+		with self.assertRaisesRegex(ToolError, "not an allowed action"):
+			_call("run_action", method="frappe.desk.treeview.get_all_nodes", args=args)
+
+	def test_map_docs_refused_make_mapped_doc_kept(self):
+		with self.assertRaisesRegex(ToolError, "not an allowed action"):
+			_call(
+				"run_action",
+				method="frappe.model.mapper.map_docs",
+				args={"method": f"{FIXTURES}.make_mapped", "source_names": '["SRC-1"]', "target_doc": None},
+			)
+		res = _call(
+			"run_action",
+			method="frappe.model.mapper.make_mapped_doc",
+			args={"method": f"{FIXTURES}.make_mapped", "source_name": "SRC-1"},
+		)
+		self.assertEqual(res["result"]["doctype"], "ToDo")
+
+	def test_number_card_on_blocked_doctype_refused(self):
+		method = "frappe.desk.doctype.number_card.number_card.get_result"
+		card = {"document_type": "Error Log", "function": "Count", "filters_json": "[]"}
+		for doc in (json.dumps(card), card):
+			with self.assertRaisesRegex(ToolError, "not an allowed action|not available"):
+				_call("run_action", method=method, args={"doc": doc, "filters": "[]"})
+		# without the method block, the nested argument scan still refuses it
+		self._unblock("frappe.desk.doctype.number_card.*")
+		for doc in (json.dumps(card), card):
+			with self.assertRaisesRegex(ToolError, "not available to Claude"):
+				_call("run_action", method=method, args={"doc": doc, "filters": "[]"})
+
+	def test_nested_json_doc_with_blocked_doctype_refused(self):
+		doc = json.dumps({"doctype": "User", "name": "Administrator", "items": []})
+		with self.assertRaisesRegex(ToolError, "not available to Claude"):
+			_call("run_action", method="frappe.model.workflow.get_transitions", args={"doc": doc})
+		nested = json.dumps({"doctype": "ToDo", "rows": [{"reference_type": "Error Log"}]})
+		with self.assertRaisesRegex(ToolError, "not available to Claude"):
+			_call("run_action", method="frappe.model.workflow.get_transitions", args={"doc": nested})
+
+	def test_controller_functions_of_protected_doctypes_refused(self):
+		for method in (
+			"frappe.custom.doctype.custom_field.custom_field.rename_fieldname",
+			"frappe.desk.doctype.workspace.workspace.save_page",
+			"frappe.desk.doctype.system_console.system_console.execute_code",
+			"frappe.core.doctype.communication.email.make",
+		):
+			with self.assertRaisesRegex(ToolError, "not an allowed action", msg=method):
+				_call("run_action", method=method, args={})
+
+	def test_wrong_arguments_refused_before_running(self):
+		with self.assertRaisesRegex(
+			ToolError, r"Wrong arguments for .*needs_value: expected \(value, other=None\)"
+		):
+			_call("run_action", method=f"{FIXTURES}.needs_value", args={"other": 1})
+		res = _call("run_action", method=f"{FIXTURES}.needs_value", args={"value": 1})
+		self.assertEqual(res["result"], {"value": 1, "other": None})
+
+	def test_wrong_arguments_document_method(self):
+		from unittest.mock import patch
+
+		from frappe.email.doctype.email_group.email_group import EmailGroup
+
+		group = self._email_group()
+
+		@frappe.whitelist()
+		def preview_welcome_url(self, email):
+			return email
+
+		# a document method with a required argument, called without it
+		with patch.object(EmailGroup, "preview_welcome_url", preview_welcome_url):
+			with self.assertRaisesRegex(
+				ToolError, r"Wrong arguments for preview_welcome_url: expected \(email\)"
+			):
+				_call("run_action", doctype="Email Group", name=group.name, doc_method="preview_welcome_url")
+			res = _call(
+				"run_action",
+				doctype="Email Group",
+				name=group.name,
+				doc_method="preview_welcome_url",
+				args={"email": "a@example.com"},
+			)
+		self.assertEqual(res["result"], "a@example.com")
+
+	def test_result_size_capped(self):
+		with self.assertRaisesRegex(ToolError, r"Result too large \(\d+ KB\); narrow the request"):
+			_call("run_action", method=f"{FIXTURES}.big", args={"size": 300 * 1024})
+		self.assertEqual(
+			len(_call("run_action", method=f"{FIXTURES}.big", args={"size": 1000})["result"]), 1000
+		)
+
+	def test_get_document_result_size_capped(self):
+		todo = frappe.get_doc({"doctype": "ToDo", "description": "y" * (300 * 1024)}).insert()
+		# search_link in other tests would return it too
+		self.addCleanup(frappe.delete_doc, "ToDo", todo.name, force=True)
+		with self.assertRaisesRegex(ToolError, r"Result too large \(\d+ KB\)"):
+			_call("get_document", doctype="ToDo", name=todo.name)
 
 	def test_fixtures_refuse_outside_tests(self):
 		from frappe_mcp.tests import fixtures_actions

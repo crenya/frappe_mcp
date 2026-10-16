@@ -10,6 +10,7 @@ from frappe_mcp.guards import (
 	check_method,
 	check_write_access,
 	is_method_blocked,
+	resolve_method,
 )
 from frappe_mcp.install import ensure_defaults
 from frappe_mcp.settings import DEFAULT_BLOCKED_METHODS
@@ -167,8 +168,6 @@ class TestWriteGuards(FrappeTestCase):
 
 	def test_check_action_args(self):
 		ensure_defaults()
-		blocked = frappe.get_all("MCP Blocked DocType", pluck="document_type", limit=1) or ["User"]
-		self.assertTrue(blocked)
 		check_action_args({"doctype": "ToDo", "name": "x"})
 		check_action_args({"other": "User"})
 		for key in ("doctype", "dt", "reference_doctype", "ref_doctype", "parenttype"):
@@ -227,3 +226,116 @@ class TestWriteGuards(FrappeTestCase):
 		self._save(doc)
 		ensure_defaults()
 		self.assertNotIn("Workspace", {r.document_type for r in _settings().write_blocked_doctypes})
+
+	# ------------------------------------------------------------ final review
+
+	def _restore_settings(self):
+		doc = _settings()
+		orig = doc.blocked_methods
+		self.addCleanup(lambda: self._save(_set(_settings(), blocked_methods=orig)))
+
+	def test_new_method_defaults_blocked(self):
+		ensure_defaults()
+		for m in (
+			"frappe.desk.treeview.get_all_nodes",
+			"frappe.model.mapper.map_docs",
+			"frappe.desk.doctype.dashboard_chart.dashboard_chart.get",
+			"frappe.desk.doctype.number_card.number_card.get_result",
+			"frappe.desk.notifications.get_open_count",
+			"frappe.desk.doctype.system_console.system_console.execute_code",
+			"frappe.recorder.start",
+			"frappe.twofactor.reset_otp_secret",
+			"frappe.integrations.doctype.ldap_settings.ldap_settings.login",
+			"frappe.integrations.doctype.s3_backup_settings.s3_backup_settings.take_backups_s3",
+			"frappe.integrations.doctype.dropbox_settings.dropbox_settings.take_backup",
+			"frappe.integrations.doctype.google_drive.google_drive.take_backup",
+			"frappe.core.doctype.communication.email.make",
+			"frappe.email.inbox.create_email_flag_queue",
+		):
+			self.assertTrue(is_method_blocked(m), m)
+		self.assertFalse(is_method_blocked("frappe.model.mapper.make_mapped_doc"))
+		self.assertFalse(is_method_blocked("frappe.model.workflow.apply_workflow"))
+
+	def test_tree_method_checked(self):
+		ensure_defaults()
+		with self.assertRaisesRegex(ToolError, "not an allowed action"):
+			check_action_args({"tree_method": "frappe.client.get_list"})
+
+	def test_check_action_args_recursive(self):
+		ensure_defaults()
+		refused = (
+			{"doc": {"document_type": "Error Log"}},
+			{"doc": json.dumps({"doctype": "ToDo", "reference_doctype": "User"})},
+			{"doc": json.dumps({"rows": [{"link_doctype": "user"}]})},
+			{"items": [{"from_doctype": "ToDo", "to_doctype": "Error Log"}]},
+			{"doctype": ["ToDo", "User"]},
+			{"filters": {"reference_type": {"x": "Access Log"}}},
+			{"args": json.dumps({"inner": json.dumps({"dt": "User"})})},
+		)
+		for args in refused:
+			with self.assertRaisesRegex(ToolError, "not available to Claude", msg=args):
+				check_action_args(args)
+		check_action_args({"doc": json.dumps({"doctype": "ToDo", "reference_type": "Note"})})
+		check_action_args({"doc": "{not json", "other": "[1, 2"})
+		check_action_args({"text": "User"})
+		deep = {"doctype": "ToDo"}
+		for _ in range(15):
+			deep = {"nested": deep}
+		with self.assertRaisesRegex(ToolError, "nested too deeply"):
+			check_action_args(deep)
+
+	def test_controller_module_of_protected_doctype_refused(self):
+		# no method blocklist at all: the doctype blocklists alone refuse their controller functions
+		self._restore_settings()
+		self._save(_set(_settings(), blocked_methods=""))
+		for m in (
+			"frappe.custom.doctype.custom_field.custom_field.rename_fieldname",
+			"frappe.desk.doctype.workspace.workspace.save_page",
+			"frappe.core.doctype.user.user.get_roles",
+		):
+			with self.assertRaisesRegex(ToolError, "not an allowed action", msg=m):
+				resolve_method(m)
+		self.assertTrue(callable(resolve_method("frappe.desk.search.search_link")))
+
+	def test_json_field_escape_heavy(self):
+		for value in ({"blob": '"\\' * 3000}, {"blob": "\n\t" * 3000}, ["\u0001" * 5000]):
+			text = audit.json_field(value)
+			self.assertLessEqual(len(text), audit.MAX_TEXT)
+			self.assertTrue(json.loads(text)["truncated"])
+		self.assertEqual(audit.json_field({"a": 1}), '{"a": 1}')
+
+	def test_log_result_not_retruncated(self):
+		audit.log_write("create_document", "ToDo", "T-RES", None, {}, {"blob": '"' * 5000}, "Success")
+		row = frappe.get_all(
+			"MCP Request Log",
+			filters={"reference_name": "T-RES"},
+			fields=["result"],
+			order_by="creation desc",
+			limit=1,
+		)[0]
+		self.assertTrue(json.loads(row.result)["truncated"])
+
+	def test_redact_json_string_values(self):
+		out = audit.redact(
+			{
+				"doc": json.dumps({"name": "x", "api_secret": "hunter2", "rows": [{"password": "hunter3"}]}),
+				"plain": "{not json",
+				"token": "hunter4",
+			}
+		)
+		text = json.dumps(out)
+		for secret in ("hunter2", "hunter3", "hunter4"):
+			self.assertNotIn(secret, text)
+		self.assertEqual(json.loads(out["doc"])["name"], "x")
+		self.assertEqual(out["plain"], "{not json")
+
+	def test_new_write_blocked_defaults(self):
+		ensure_defaults()
+		present = {r.document_type for r in _settings().write_blocked_doctypes}
+		for dt in ("File", "Custom HTML Block", "Page"):
+			self.assertIn(dt, present)
+
+
+def _set(doc, **values):
+	doc.update(values)
+	return doc

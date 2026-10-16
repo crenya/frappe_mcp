@@ -277,6 +277,54 @@ class TestMCPEndpoint(FrappeTestCase):
 		self.assertTrue(log.error)
 		self.assertLessEqual(len(log.arguments), 2000)
 
+	def test_read_tool_log_redacts_secrets(self):
+		self._set_settings(log_requests=1)
+		_rpc(
+			"tools/call",
+			{
+				"name": "search_documents",
+				"arguments": {"doctype": "ToDo", "filters": {"password": "hunter2"}, "api_key": "hunter3"},
+			},
+		)
+		log = frappe.get_last_doc("MCP Request Log")
+		self.assertEqual(log.tool, "search_documents")
+		self.assertNotIn("hunter2", log.arguments)
+		self.assertNotIn("hunter3", log.arguments)
+
+	def test_write_call_logged_once(self):
+		self._set_settings(log_requests=1)
+		settings = frappe.get_single("MCP Settings")
+		orig = settings.allow_write
+		settings.allow_write = 1
+		settings.save()
+		self.addCleanup(self._set_allow_write, orig)
+		before = frappe.db.count("MCP Request Log", {"tool": "create_document"})
+		body = _json(
+			_rpc(
+				"tools/call",
+				{
+					"name": "create_document",
+					"arguments": {"doctype": "ToDo", "values": {"description": "_mcp log once"}},
+				},
+			)
+		)
+		self.assertFalse(body["result"]["isError"], body)
+		self.assertEqual(frappe.db.count("MCP Request Log", {"tool": "create_document"}), before + 1)
+
+	def _set_allow_write(self, value):
+		frappe.set_user("Administrator")
+		settings = frappe.get_single("MCP Settings")
+		settings.allow_write = value
+		settings.save()
+
+	def test_retry_hint_in_write_descriptions(self):
+		tools = {t["name"]: t for t in _json(_rpc("tools/list"))["result"]["tools"]}
+		for name in ("create_document", "run_action", "submit_document", "cancel_document"):
+			self.assertIn(api.RETRY_HINT, tools[name]["description"], name)
+		instructions = _json(_rpc("initialize", {"protocolVersion": "2025-06-18"}))["result"]["instructions"]
+		self.assertIn(api.RETRY_HINT, instructions)
+		self.assertIn("search for the document before retrying", api.RETRY_HINT)
+
 	def test_no_log_when_disabled(self):
 		self._set_settings(log_requests=0)
 		before = frappe.db.count("MCP Request Log")

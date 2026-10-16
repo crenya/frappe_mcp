@@ -1,11 +1,16 @@
 """Audit helpers: MCP Request Log rows and timeline comments."""
 
 import json
+import re
 
 import frappe
 
+from frappe_mcp.utils import parse_json_container
+
 MAX_FIELD = 140
 MAX_TEXT = 2000
+SECRET_KEY_RE = re.compile(r"password|secret|token|api_key|private_key", re.IGNORECASE)
+REDACTED = "<redacted>"
 
 
 def truncate(text, limit=MAX_TEXT):
@@ -14,12 +19,36 @@ def truncate(text, limit=MAX_TEXT):
 
 
 def json_field(value, limit=MAX_TEXT):
-	"""JSON-encode `value`; when too long store a still-valid JSON preview object."""
+	"""JSON-encode `value`; when too long store a still-valid JSON preview object of at most `limit`
+	characters (the preview is shortened until its own encoding, escapes included, fits)."""
 	text = json.dumps(value, default=str, ensure_ascii=False)
 	if len(text) <= limit:
 		return text
-	preview = text[: max(0, limit - 60)]
-	return json.dumps({"truncated": True, "preview": preview}, ensure_ascii=False)
+	size = max(0, limit - 40)
+	while True:
+		wrapped = json.dumps({"truncated": True, "preview": text[:size]}, ensure_ascii=False)
+		if len(wrapped) <= limit or size == 0:
+			return wrapped
+		size = max(0, size - max(1, (len(wrapped) - limit + 1) // 2))
+
+
+def redact(value, depth=0):
+	"""Copy of `value` with the values of secret-like keys replaced, also inside strings that hold a
+	JSON object / array (re-encoded) and in nested dicts and lists."""
+	if depth > 20:
+		return REDACTED
+	if isinstance(value, dict):
+		return {
+			k: (REDACTED if isinstance(k, str) and SECRET_KEY_RE.search(k) else redact(v, depth + 1))
+			for k, v in value.items()
+		}
+	if isinstance(value, list | tuple):
+		return [redact(v, depth + 1) for v in value]
+	parsed = parse_json_container(value)
+	if parsed is not None:
+		cleaned = redact(parsed, depth + 1)
+		return value if cleaned == parsed else json.dumps(cleaned, default=str, ensure_ascii=False)
+	return value
 
 
 def _log_failure():
@@ -33,9 +62,9 @@ def _insert(**fields):
 	for key in ("method", "tool", "reference_doctype", "reference_name", "action_method"):
 		if fields.get(key):
 			fields[key] = truncate(fields[key], MAX_FIELD)
-	for key in ("error", "result"):
-		if fields.get(key):
-			fields[key] = truncate(fields[key])
+	# `arguments` and `result` come from json_field, already capped and valid JSON: never cut them
+	if fields.get("error"):
+		fields["error"] = truncate(fields["error"])
 	frappe.get_doc({"doctype": "MCP Request Log", **fields}).insert(ignore_permissions=True)
 
 
@@ -64,6 +93,8 @@ def log_write(tool, doctype, name, method, args, result, status, error=None) -> 
 	Callers that log a failure must first roll back the tool's changes (or have wrapped the tool
 	work in a savepoint and rolled back to it) and only then call this, so the log row survives.
 	"""
+	# tells the endpoint this call already has its log row
+	frappe.flags.frappe_mcp_write_logged = True
 	insert_log(
 		user=frappe.session.user,
 		method="tools/call",

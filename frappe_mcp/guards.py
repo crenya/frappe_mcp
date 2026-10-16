@@ -5,12 +5,14 @@ DocType names, field names, filters, ordering and limits are validated against t
 DocType meta so that no raw SQL fragment supplied by the client is ever used.
 """
 
+import json
 import re
 
 import frappe
 from frappe import _
 
 from frappe_mcp.settings import MAX_ROWS_CAP, get_settings
+from frappe_mcp.utils import parse_json_container
 
 DEFAULT_MAX_ROWS = 200
 
@@ -423,10 +425,44 @@ def resolve_method(dotted: str):
 	finally:
 		frappe.local.message_log = messages
 	# the resolved path may differ from the requested one (aliases): check it too
-	real = f"{getattr(fn, '__module__', '')}.{getattr(fn, '__name__', '')}"
-	if is_method_blocked(real):
+	module = getattr(fn, "__module__", "") or ""
+	real = f"{module}.{getattr(fn, '__name__', '')}"
+	if is_method_blocked(real) or is_protected_module(module):
 		raise refusal
 	return fn
+
+
+def _controller_package(doctype) -> str | None:
+	"""Dotted package of a DocType's controller (`<app>.<module>.doctype.<scrubbed name>`)."""
+	from frappe.modules.utils import get_doctype_module, get_module_app
+
+	try:
+		module = get_doctype_module(doctype)
+		return (
+			f"{frappe.scrub(get_module_app(module))}.{frappe.scrub(module)}.doctype.{frappe.scrub(doctype)}"
+		)
+	except Exception:
+		return None
+
+
+def protected_packages() -> frozenset:
+	"""Controller packages of the blocked and write-blocked DocTypes, cached per request for the
+	current lists."""
+	doctypes = tuple(sorted({*blocked_doctypes(), *write_blocked_doctypes()}))
+	cached = getattr(frappe.local, "frappe_mcp_protected_packages", None)
+	if cached and cached[0] == doctypes:
+		return cached[1]
+	packages = frozenset(pkg for pkg in (_controller_package(dt) for dt in doctypes) if pkg)
+	frappe.local.frappe_mcp_protected_packages = (doctypes, packages)
+	return packages
+
+
+def is_protected_module(module: str) -> bool:
+	"""True for a Python module inside the controller package of a blocked or write-blocked DocType:
+	its whitelisted functions act on that DocType outside the document tools' guards."""
+	if not isinstance(module, str) or not module:
+		return False
+	return any(module == p or module.startswith(p + ".") for p in protected_packages())
 
 
 def check_method(dotted: str) -> str:
@@ -435,30 +471,90 @@ def check_method(dotted: str) -> str:
 	return dotted
 
 
-ACTION_DOCTYPE_KEYS = {"doctype", "dt", "reference_doctype", "ref_doctype", "parenttype"}
-# arguments that dispatchers (make_mapped_doc, map_docs, search_link's query, ...) call by name
-ACTION_METHOD_KEYS = {"method", "query", "cmd"}
+# argument names that hold a DocType name, at any depth of the arguments
+ACTION_DOCTYPE_KEYS = {
+	"doctype",
+	"dt",
+	"document_type",
+	"reference_doctype",
+	"ref_doctype",
+	"from_doctype",
+	"to_doctype",
+	"parenttype",
+	"link_doctype",
+	"reference_type",
+}
+# arguments that dispatchers (make_mapped_doc, search_link's query, get_all_nodes, ...) call by name
+ACTION_METHOD_KEYS = {"method", "query", "cmd", "tree_method"}
+MAX_ARG_DEPTH = 10
 
 
-def check_action_args(args: dict) -> None:
-	"""Refuse a run_action call whose top-level doctype-like argument names a blocked DocType, or
-	whose method-like argument is a dotted path that is not an allowed action.
+def _doctype_values(value):
+	"""The strings a doctype-like argument names: itself, or the items / keys and values of it."""
+	if isinstance(value, str):
+		return [value]
+	if isinstance(value, list | tuple):
+		return [v for v in value if isinstance(v, str)]
+	if isinstance(value, dict):
+		return [v for v in (*value.keys(), *value.values()) if isinstance(v, str)]
+	return []
 
-	Dispatchers (make_mapped_doc, map_docs, search_link's query, ...) call that path on our behalf,
-	after Frappe's override_whitelisted_methods hook, so the overridden path gets the full
-	resolve_method check (whitelist, blocklist, alias). Values without a dot cannot name a function.
-	"""
-	if not isinstance(args, dict):
+
+def _scan_doctype_args(value, depth=0):
+	"""Refuse a doctype-like key naming a blocked DocType anywhere in `value`: nested dicts and lists,
+	and strings holding a JSON object / array (Frappe parses those for dict / list arguments)."""
+	if depth > MAX_ARG_DEPTH:
+		raise ToolError(_("Arguments are nested too deeply"))
+	if isinstance(value, str):
+		parsed = parse_json_container(value)
+		if parsed is not None:
+			_scan_doctype_args(parsed, depth + 1)
 		return
-	for key, value in args.items():
-		if key in ACTION_DOCTYPE_KEYS and isinstance(value, str) and is_blocked(value):
-			raise ToolError(_("DocType {0} is not available to Claude").format(value))
+	if isinstance(value, dict):
+		for key, item in value.items():
+			if key in ACTION_DOCTYPE_KEYS:
+				for name in _doctype_values(item):
+					if is_blocked(name):
+						raise ToolError(_("DocType {0} is not available to Claude").format(name))
+			_scan_doctype_args(item, depth + 1)
+	elif isinstance(value, list | tuple):
+		for item in value:
+			_scan_doctype_args(item, depth + 1)
+
+
+def check_action_args(action_args: dict) -> None:
+	"""Refuse a run_action call whose doctype-like argument (at any depth, also inside JSON strings)
+	names a blocked DocType, or whose top-level method-like argument is a dotted path that is not an
+	allowed action.
+
+	Dispatchers (make_mapped_doc, search_link's query, get_all_nodes' tree_method, ...) call that
+	path on our behalf, after Frappe's override_whitelisted_methods hook, so the overridden path gets
+	the full resolve_method check (whitelist, blocklist, alias). Values without a dot cannot name a
+	function. The doctype scan is best-effort: a function may take a DocType under any other name.
+	"""
+	if not isinstance(action_args, dict):
+		return
+	_scan_doctype_args(action_args)
+	for key, value in action_args.items():
 		if key in ACTION_METHOD_KEYS and isinstance(value, str) and "." in value:
 			if is_method_blocked(value):
 				raise ToolError(_("{0} is not an allowed action").format(repr(value)))
 			# both the path as given and the one Frappe's override hook turns it into must be allowed
 			resolve_method(value)
 			resolve_method(frappe.override_whitelisted_method(value))
+
+
+MAX_RESULT_CHARS = 256 * 1024
+
+
+def check_result_size(value):
+	"""Return `value` unless its JSON encoding exceeds MAX_RESULT_CHARS; then raise ToolError."""
+	size = len(json.dumps(value, default=str, ensure_ascii=False))
+	if size > MAX_RESULT_CHARS:
+		raise ToolError(
+			_("Result too large ({0} KB); narrow the request (filters/limit/fields)").format(-(-size // 1024))
+		)
+	return value
 
 
 def stripped_document(doc) -> dict:

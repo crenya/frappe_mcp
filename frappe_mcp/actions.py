@@ -18,6 +18,7 @@ from frappe import _
 from frappe.model.base_document import BaseDocument, get_controller
 from frappe.model.document import Document
 
+from frappe_mcp.audit import redact
 from frappe_mcp.guards import (
 	ToolError,
 	_logged_messages,
@@ -25,14 +26,17 @@ from frappe_mcp.guards import (
 	check_action_args,
 	check_doctype,
 	check_document_references,
+	check_result_size,
 	check_write_blocked,
 	is_blocked,
 	is_method_blocked,
+	is_protected_module,
+	is_write_blocked,
 	resolve_method,
 	strip_secrets,
 	stripped_document,
 )
-from frappe_mcp.utils import jsonable, schema
+from frappe_mcp.utils import RETRY_HINT, jsonable, schema
 from frappe_mcp.write_tools import (
 	READ_ANNOTATIONS,
 	WRITE_ANNOTATIONS,
@@ -48,7 +52,6 @@ from frappe_mcp.write_tools import (
 IDENTIFIER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 # never passed to an action, as frappe.get_newargs does for HTTP calls
 DROPPED_ARGS = ("ignore_permissions", "flags")
-SECRET_ARG_RE = re.compile(r"password|secret|token|api_key|private_key", re.IGNORECASE)
 # generic Document methods (submit, cancel, rename, add_comment): the document tools cover them
 GENERIC_MODULES = {"frappe.model.document", "frappe.model.base_document"}
 
@@ -144,11 +147,12 @@ def list_actions(*, doctype):
 			if not inspect.isfunction(fn) or fn.__module__ != module.__name__ or fn not in whitelisted:
 				continue
 			dotted = f"{module.__name__}.{name}"
-			if is_method_blocked(dotted):
+			if is_method_blocked(dotted) or is_protected_module(fn.__module__):
 				continue
 			actions.append(_action(name, "module", dotted, fn))
 
-	for name in sorted(dir(cls)):
+	# run_action refuses document methods of a write-blocked DocType
+	for name in [] if is_write_blocked(meta.name) else sorted(dir(cls)):
 		fn = _doc_method(cls, name, whitelisted)
 		if fn is not None:
 			actions.append(_action(name, "document", name, fn))
@@ -159,24 +163,13 @@ def list_actions(*, doctype):
 # ---------------------------------------------------------------- execution
 
 
-def _clean_args(args):
-	if args is None:
+def _clean_args(action_args):
+	if action_args is None:
 		return {}
-	if not isinstance(args, dict):
+	if not isinstance(action_args, dict):
 		raise ToolError(_("args must be an object"))
-	check_action_args(args)
-	return {k: v for k, v in args.items() if k not in DROPPED_ARGS}
-
-
-def _redacted(value):
-	if isinstance(value, dict):
-		return {
-			k: ("<redacted>" if isinstance(k, str) and SECRET_ARG_RE.search(k) else _redacted(v))
-			for k, v in value.items()
-		}
-	if isinstance(value, list):
-		return [_redacted(v) for v in value]
-	return value
+	check_action_args(action_args)
+	return {k: v for k, v in action_args.items() if k not in DROPPED_ARGS}
 
 
 def _refuse_blocked(doctype):
@@ -229,11 +222,27 @@ def _messages():
 	return out
 
 
+def _check_binding(fn, label, *args, **kwargs):
+	"""Refuse a call whose arguments do not fit `fn`'s signature, before it runs (a TypeError from
+	inside the function would be reported as an internal error)."""
+	try:
+		signature = inspect.signature(fn)
+	except (TypeError, ValueError):
+		return
+	try:
+		signature.bind(*args, **kwargs)
+	except TypeError:
+		params = ", ".join(str(p) for p in signature.parameters.values())
+		raise ToolError(_("Wrong arguments for {0}: expected ({1})").format(label, params)) from None
+
+
 def _call_module(method, args):
 	fn = resolve_method(method)
 	# call the checked object itself (no second lookup by name); get_newargs drops unknown kwargs
 	# and ignore_permissions / flags, as frappe.call does
-	return fn(**frappe.get_newargs(fn, args))
+	newargs = frappe.get_newargs(fn, args)
+	_check_binding(fn, method, **newargs)
+	return fn(**newargs)
 
 
 def _call_document(doctype, name, doc_method, args, audit_method):
@@ -254,11 +263,15 @@ def _call_document(doctype, name, doc_method, args, audit_method):
 	params = list(inspect.signature(bound).parameters)
 	# the same argument passing as frappe.handler.run_doc_method
 	if not params:
+		_check_binding(bound, doc_method)
 		result = doc.run_method(doc_method)
 	elif "args" in params:
+		_check_binding(bound, doc_method, args)
 		result = doc.run_method(doc_method, args)
 	else:
-		result = doc.run_method(doc_method, **frappe.get_newargs(bound, args))
+		newargs = frappe.get_newargs(bound, args)
+		_check_binding(bound, doc_method, **newargs)
+		result = doc.run_method(doc_method, **newargs)
 	return doc, result
 
 
@@ -277,7 +290,7 @@ def _save_new(doc, values, logged_args):
 		raise ToolError(_("save=true needs an action that returns a new, unsaved document"))
 	_refuse_blocked(doc.doctype)
 	if isinstance(values, dict) and canonical_name("DocType", doc.doctype):
-		logged_args["values"] = _redacted(strip_secrets(doc.doctype, copy.deepcopy(values)))
+		logged_args["values"] = redact(strip_secrets(doc.doctype, copy.deepcopy(values)))
 	if not _is_draft(doc.docstatus) or not all(_is_draft(row.docstatus) for row in doc.get_all_children()):
 		raise ToolError(_("save=true only inserts drafts; the action returned a submitted document"))
 	meta = _check_doctype(doc.doctype, "create")
@@ -305,9 +318,9 @@ def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=No
 		"doctype": doctype,
 		"name": name,
 		"doc_method": doc_method,
-		"args": _redacted(args),
+		"args": redact(args),
 		"save": save,
-		"values": _redacted(values),
+		"values": redact(values),
 	}
 	logged_args = {k: v for k, v in call_args.items() if v not in (None, False)}
 
@@ -333,7 +346,9 @@ def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=No
 			converted = _result(created)
 		else:
 			converted = jsonable(_convert(result))
-		return None, comments, {"result": converted, "messages": _messages()}
+		# over the cap the call fails and is rolled back, so nothing changes unseen
+		output = check_result_size({"result": converted, "messages": _messages()})
+		return None, comments, output
 
 	def summarize(output):
 		if save:
@@ -381,7 +396,7 @@ ACTION_TOOLS = {
 			"Returns {result, messages}: the function's result and the messages it showed. "
 			"Mapper actions (make_sales_invoice, get_payment_entry, ...) return a new unsaved document: "
 			"pass save=true (optionally with values to change fields first) to insert it as a draft; "
-			"create_document refuses the mapper-only fields, so save it here."
+			"create_document refuses the mapper-only fields, so save it here. " + RETRY_HINT
 		),
 		"inputSchema": schema(
 			{

@@ -28,7 +28,7 @@ from frappe_mcp.guards import (
 	stripped_document,
 	to_tool_error,
 )
-from frappe_mcp.utils import jsonable, schema
+from frappe_mcp.utils import RETRY_HINT, jsonable, schema
 
 SAVEPOINT = "frappe_mcp_write"
 CHILD_TABLE_MODES = ("replace", "append")
@@ -261,7 +261,8 @@ def _result(doc):
 
 
 def _loggable(doctype, args):
-	"""Copy of the tool arguments with Password values removed (they are refused, but never logged)."""
+	"""Copy of the tool arguments with Password values removed (they are refused, but never logged)
+	and the values of secret-like keys redacted."""
 	args = copy.deepcopy(args)
 	values = args.get("values")
 	if isinstance(values, dict) and isinstance(doctype, str) and canonical_name("DocType", doctype):
@@ -269,7 +270,7 @@ def _loggable(doctype, args):
 			args["values"] = strip_secrets(doctype, values)
 		except Exception:
 			args["values"] = "<not logged>"
-	return args
+	return audit.redact(args)
 
 
 def _summary(doctype, result):
@@ -447,7 +448,7 @@ WRITE_TOOLS = {
 		"func": create_document,
 		"description": (
 			"Create a new document (saved as draft for submittable DocTypes). Use "
-			"get_new_document_defaults and describe_doctype to find required fields."
+			"get_new_document_defaults and describe_doctype to find required fields. " + RETRY_HINT
 		),
 		"inputSchema": schema({"doctype": _DOCTYPE, "values": _VALUES}, ["doctype", "values"]),
 		"annotations": WRITE_ANNOTATIONS,
@@ -473,20 +474,21 @@ WRITE_TOOLS = {
 	},
 	"submit_document": {
 		"func": submit_document,
-		"description": "Submit a draft document (docstatus 0 -> 1), e.g. post a Journal Entry.",
+		"description": "Submit a draft document (docstatus 0 -> 1), e.g. post a Journal Entry. " + RETRY_HINT,
 		"inputSchema": schema({"doctype": _DOCTYPE, "name": _NAME}, ["doctype", "name"]),
 		"annotations": WRITE_ANNOTATIONS,
 	},
 	"cancel_document": {
 		"func": cancel_document,
-		"description": "Cancel a submitted document (docstatus 1 -> 2).",
+		"description": "Cancel a submitted document (docstatus 1 -> 2). " + RETRY_HINT,
 		"inputSchema": schema({"doctype": _DOCTYPE, "name": _NAME}, ["doctype", "name"]),
 		"annotations": WRITE_ANNOTATIONS,
 	},
 	"amend_document": {
 		"func": amend_document,
 		"description": (
-			"Create an amended draft copy (<name>-1) of a cancelled document, optionally changing values."
+			"Create an amended draft copy (<name>-1) of a cancelled document, optionally changing values. "
+			+ RETRY_HINT
 		),
 		"inputSchema": schema({"doctype": _DOCTYPE, "name": _NAME, "values": _VALUES}, ["doctype", "name"]),
 		"annotations": WRITE_ANNOTATIONS,

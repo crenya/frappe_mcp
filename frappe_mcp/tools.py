@@ -21,6 +21,7 @@ from frappe_mcp.guards import (
 	canonical_name,
 	check_doctype,
 	check_document_references,
+	check_result_size,
 	clamp_limit,
 	get_fieldtype,
 	is_blocked,
@@ -196,7 +197,7 @@ def get_document(*, doctype, name):
 	if not doc.has_permission("read"):
 		raise ToolError(_("No permission to read {0} {1}").format(doctype, name))
 	check_document_references(meta, doc)
-	return jsonable(stripped_document(doc))
+	return check_result_size(jsonable(stripped_document(doc)))
 
 
 def count_documents(*, doctype, filters=None):

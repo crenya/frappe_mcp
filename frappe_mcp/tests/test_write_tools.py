@@ -529,6 +529,19 @@ class TestWriteTools(FrappeTestCase):
 		with self.assertRaisesRegex(ToolError, f"DocType {CHILD_DT} cannot be changed through Claude"):
 			self._new_parent(items=[{"row_value": "a"}])
 
+	def test_file_write_blocked_by_default(self):
+		from frappe_mcp.install import ensure_defaults
+
+		ensure_defaults()
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		file = frappe.get_doc(
+			{"doctype": "File", "file_name": "_mcp_blocked.txt", "content": "x", "is_private": 1}
+		).insert()
+		with self.assertRaisesRegex(ToolError, "DocType File cannot be changed through Claude"):
+			_call("update_document", doctype="File", name=file.name, values={"is_private": 0})
+		with self.assertRaisesRegex(ToolError, "DocType Page cannot be changed through Claude"):
+			_call("create_document", doctype="Page", values={"page_name": "_mcp_page", "module": "Desk"})
+
 	def test_read_only_and_nested_set_fields_refused(self):
 		with self.assertRaisesRegex(ToolError, "computed in MCP Test Submittable is read-only"):
 			self._new_parent(computed="x")

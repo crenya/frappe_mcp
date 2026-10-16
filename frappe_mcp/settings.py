@@ -63,6 +63,28 @@ DEFAULT_BLOCKED = [
 	"Plaid Settings",
 ]
 
+DEFAULT_BLOCKED_METHODS = [
+	"frappe.client.*",
+	"frappe.core.doctype.user.*",
+	"frappe.core.doctype.role.*",
+	"frappe.core.doctype.user_permission.*",
+	"frappe.core.page.permission_manager.*",
+	"frappe.permissions.*",
+	"frappe.utils.backups.*",
+	"frappe.desk.page.backups.*",
+	"frappe.core.doctype.data_import.*",
+	"frappe.core.doctype.data_export.*",
+	"frappe.desk.reportview.delete_items",
+	"frappe.model.rename_doc.*",
+	"frappe.desk.doctype.bulk_update.*",
+	"frappe.installer.*",
+	"frappe.utils.scheduler.*",
+	"frappe.core.doctype.rq_job.*",
+	"frappe.core.doctype.system_settings.*",
+	"frappe.integrations.oauth2.*",
+	"frappe_mcp.*",
+]
+
 DEFAULT_REDIRECT_URIS = [
 	"https://claude.ai/api/mcp/auth_callback",
 	"https://claude.com/api/mcp/auth_callback",

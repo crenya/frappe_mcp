@@ -330,3 +330,55 @@ def check_reference_values(meta, doc):
 			raise ToolError(
 				_("{0} {1} refers to a DocType that is not available to Claude").format(meta.name, doc.name)
 			)
+
+
+METHOD_RE = re.compile(r"^[A-Za-z_][\w.]*$")
+
+
+def check_write_access() -> None:
+	"""Refuse unless writes are switched on and the user holds a write role (if any are configured)."""
+	settings = get_settings()
+	if not settings.allow_write:
+		raise ToolError(_("Write access is disabled in MCP Settings"))
+	roles = {row.role for row in settings.get("write_allowed_roles") or [] if row.role}
+	if roles and frappe.session.user != "Administrator" and not roles & set(frappe.get_roles()):
+		raise ToolError(_("You are not allowed to make changes through Claude"))
+
+
+def blocked_methods() -> list[str]:
+	text = get_settings().blocked_methods or ""
+	return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def is_method_blocked(dotted: str) -> bool:
+	"""Exact match, or prefix match for entries ending in `.*`. Case-sensitive."""
+	if not isinstance(dotted, str):
+		return False
+	for entry in blocked_methods():
+		if entry.endswith(".*"):
+			if dotted.startswith(entry[:-1]):
+				return True
+		elif dotted == entry:
+			return True
+	return False
+
+
+def check_method(dotted: str) -> str:
+	"""Return `dotted` if it is a whitelisted, unblocked method path; otherwise raise ToolError."""
+	refusal = ToolError(_("{0} is not an allowed action").format(repr(dotted)))
+	if not isinstance(dotted, str) or not METHOD_RE.match(dotted):
+		raise refusal
+	if is_method_blocked(dotted):
+		raise refusal
+	try:
+		fn = frappe.get_attr(dotted)
+		allowed = callable(fn)
+		if allowed:
+			frappe.is_whitelisted(fn)
+	except Exception:
+		raise refusal from None
+	# the resolved path may differ from the requested one (aliases): check it too
+	real = f"{getattr(fn, '__module__', '')}.{getattr(fn, '__name__', '')}"
+	if is_method_blocked(real):
+		raise refusal
+	return dotted

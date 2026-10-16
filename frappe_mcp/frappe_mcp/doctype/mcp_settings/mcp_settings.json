@@ -50,6 +50,14 @@
    "fieldtype": "Small Text",
    "label": "Allowed Redirect URIs",
    "description": "One per line."
+  },
+  {
+   "fieldname": "seeded_blocked_defaults",
+   "fieldtype": "Small Text",
+   "label": "Seeded Blocked Defaults",
+   "hidden": 1,
+   "read_only": 1,
+   "description": "Default blocked DocTypes already added once (one per line). Removed entries are not re-added."
   }
  ],
  "doctype": "DocType",
@@ -60,7 +68,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-16 10:00:00.000000",
- "modified": "2026-10-16 10:00:00.000000",
+ "modified": "2026-10-16 18:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",
@@ -71,6 +79,7 @@
   "log_requests",
   "allowed_roles",
   "blocked_doctypes",
-  "allowed_redirect_uris"
+  "allowed_redirect_uris",
+  "seeded_blocked_defaults"
  ]
 }

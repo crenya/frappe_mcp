@@ -12,14 +12,28 @@ def after_migrate():
 
 
 def ensure_defaults():
-	"""Fill blocked doctypes and redirect URIs only when empty; never overwrite admin edits."""
+	"""Seed default blocked doctypes and redirect URIs without undoing admin edits.
+
+	Each default blocked doctype is added once, the first time it exists on the site (so defaults
+	from newer versions, or from apps installed later, reach existing installs), and recorded in
+	the hidden `seeded_blocked_defaults` field. A default the admin removed is never re-added.
+	Redirect URIs are filled only when empty.
+	"""
 	doc = frappe.get_doc("MCP Settings")
 	changed = False
 
-	if not doc.get("blocked_doctypes"):
-		for dt in DEFAULT_BLOCKED:
-			if frappe.db.exists("DocType", dt):
-				doc.append("blocked_doctypes", {"document_type": dt})
+	seeded = [line.strip() for line in (doc.seeded_blocked_defaults or "").splitlines() if line.strip()]
+	present = {row.document_type for row in doc.get("blocked_doctypes") or []}
+	newly_seeded = []
+	for dt in DEFAULT_BLOCKED:
+		if dt in seeded or dt in newly_seeded or not frappe.db.exists("DocType", dt):
+			continue
+		if dt not in present:
+			doc.append("blocked_doctypes", {"document_type": dt})
+			present.add(dt)
+		newly_seeded.append(dt)
+	if newly_seeded:
+		doc.seeded_blocked_defaults = "\n".join(seeded + newly_seeded)
 		changed = True
 
 	if not (doc.allowed_redirect_uris or "").strip():

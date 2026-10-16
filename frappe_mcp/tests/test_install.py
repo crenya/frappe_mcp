@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -15,6 +17,7 @@ class TestInstall(FrappeTestCase):
 		doc = frappe.get_doc("MCP Settings")
 		doc.set("blocked_doctypes", [])
 		doc.allowed_redirect_uris = ""
+		doc.seeded_blocked_defaults = ""
 		doc.save()
 
 	def test_defaults_created(self):
@@ -53,3 +56,53 @@ class TestInstall(FrappeTestCase):
 		doc = frappe.get_doc("MCP Settings")
 		self.assertEqual(_blocked(doc), ["ToDo"])
 		self.assertEqual(doc.allowed_redirect_uris, "https://example.com/cb")
+
+	def _seeded(self):
+		return (frappe.get_doc("MCP Settings").seeded_blocked_defaults or "").splitlines()
+
+	def test_new_default_added_once(self):
+		self._reset()
+		ensure_defaults()
+		with patch("frappe_mcp.install.DEFAULT_BLOCKED", [*DEFAULT_BLOCKED, "Note"]):
+			ensure_defaults()
+			ensure_defaults()
+		self.assertEqual(_blocked().count("Note"), 1)
+		self.assertIn("Note", self._seeded())
+
+	def test_admin_removed_default_not_readded(self):
+		self._reset()
+		ensure_defaults()
+		doc = frappe.get_doc("MCP Settings")
+		doc.set("blocked_doctypes", [r for r in doc.blocked_doctypes if r.document_type != "Version"])
+		doc.save()
+		ensure_defaults()
+		self.assertNotIn("Version", _blocked())
+		# emptying the whole list is respected too
+		doc = frappe.get_doc("MCP Settings")
+		doc.set("blocked_doctypes", [])
+		doc.save()
+		ensure_defaults()
+		self.assertEqual(_blocked(), [])
+
+	def test_existing_install_gets_new_defaults(self):
+		# state of an install made before seeded_blocked_defaults existed
+		self._reset()
+		doc = frappe.get_doc("MCP Settings")
+		for dt in ("User", "ToDo", "Error Log"):
+			doc.append("blocked_doctypes", {"document_type": dt})
+		doc.allowed_redirect_uris = "https://example.com/cb"
+		doc.save()
+		ensure_defaults()
+		blocked = _blocked()
+		self.assertEqual(blocked[:3], ["User", "ToDo", "Error Log"])
+		self.assertEqual(len(blocked), len(set(blocked)))
+		for dt in ("Version", "Deleted Document", "Email Queue", "Webhook"):
+			self.assertIn(dt, blocked)
+		self.assertEqual(frappe.get_doc("MCP Settings").allowed_redirect_uris, "https://example.com/cb")
+
+	def test_missing_doctype_not_seeded(self):
+		self._reset()
+		with patch("frappe_mcp.install.DEFAULT_BLOCKED", [*DEFAULT_BLOCKED, "No Such DocType Xyz"]):
+			ensure_defaults()
+		self.assertNotIn("No Such DocType Xyz", _blocked())
+		self.assertNotIn("No Such DocType Xyz", self._seeded())

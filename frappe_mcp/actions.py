@@ -311,6 +311,9 @@ def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=No
 	}
 	logged_args = {k: v for k, v in call_args.items() if v not in (None, False)}
 
+	# an action may leave frappe.flags.ignore_permissions on: never let it outlive the call
+	prior_ignore_permissions = frappe.flags.ignore_permissions
+
 	def work():
 		if module_form == document_form or (document_form and not (doctype and name and doc_method)):
 			raise ToolError(_("Pass either method, or doctype + name + doc_method"))
@@ -321,6 +324,8 @@ def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=No
 			source, result = None, _call_module(method, clean_args)
 		else:
 			source, result = _call_document(doctype, name, doc_method, clean_args, audit_method)
+		# convert / save the result with the caller's permissions, not the action's
+		frappe.flags.ignore_permissions = prior_ignore_permissions
 		comments = [(source, f"Ran {doc_method}")] if source is not None else []
 		if save:
 			created = _save_new(result, values, logged_args)
@@ -337,14 +342,17 @@ def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=No
 			return created.get("doctype"), created.get("name"), logged
 		return doctype, name, None
 
-	return _run(
-		"run_action",
-		call_args,
-		work,
-		method=lambda: audit_method["value"],
-		logged_args=logged_args,
-		summarize=summarize,
-	)
+	try:
+		return _run(
+			"run_action",
+			call_args,
+			work,
+			method=lambda: audit_method["value"],
+			logged_args=logged_args,
+			summarize=summarize,
+		)
+	finally:
+		frappe.flags.ignore_permissions = prior_ignore_permissions
 
 
 # ---------------------------------------------------------------- registry

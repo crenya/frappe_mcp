@@ -397,6 +397,34 @@ class TestActions(FrappeTestCase):
 		self.assertEqual(res["result"]["doctype"], "ToDo")
 		self.assertEqual(res["result"]["description"], "_mcp mapped from SRC-1")
 
+	def test_dispatcher_raw_method_checked_as_well_as_override(self):
+		# a raw path that is not an allowed action is refused even if an override maps it to one
+		from unittest.mock import patch
+
+		legit = f"{FIXTURES}.make_mapped"
+		with patch.object(frappe, "override_whitelisted_method", lambda method: legit):
+			with self.assertRaisesRegex(ToolError, "not an allowed action"):
+				_call(
+					"run_action",
+					method="frappe.model.mapper.make_mapped_doc",
+					args={"method": "frappe.utils.now", "source_name": "x"},
+				)
+
+	def test_ignore_permissions_flag_restored(self):
+		for fail, prior in ((False, None), (True, None), (False, False), (True, 0)):
+			frappe.flags.ignore_permissions = prior
+			try:
+				if fail:
+					with self.assertRaises(ToolError):
+						_call(
+							"run_action", method=f"{FIXTURES}.set_ignore_permissions_flag", args={"fail": 1}
+						)
+				else:
+					_call("run_action", method=f"{FIXTURES}.set_ignore_permissions_flag")
+				self.assertEqual(frappe.flags.ignore_permissions, prior, msg=(fail, prior))
+			finally:
+				frappe.flags.ignore_permissions = None
+
 	def test_default_settings_refuse_frappe_mcp_methods(self):
 		self._settings(blocked_methods="\n".join(DEFAULT_BLOCKED_METHODS))
 		for method in ("frappe_mcp.api.mcp", f"{FIXTURES}.echo"):

@@ -81,3 +81,13 @@ def fail_after_insert(description):
 	_only_in_tests()
 	frappe.get_doc({"doctype": "ToDo", "description": description}).insert()
 	frappe.throw("Action failed on purpose")
+
+
+@frappe.whitelist()
+def set_ignore_permissions_flag(fail=False):
+	"""Leave frappe.flags.ignore_permissions on, as some ERPNext actions do; optionally fail after."""
+	_only_in_tests()
+	frappe.flags.ignore_permissions = True
+	if fail:
+		frappe.throw("Action failed on purpose")
+	return {"ok": True}

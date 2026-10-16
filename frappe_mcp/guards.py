@@ -456,6 +456,8 @@ def check_action_args(args: dict) -> None:
 		if key in ACTION_METHOD_KEYS and isinstance(value, str) and "." in value:
 			if is_method_blocked(value):
 				raise ToolError(_("{0} is not an allowed action").format(repr(value)))
+			# both the path as given and the one Frappe's override hook turns it into must be allowed
+			resolve_method(value)
 			resolve_method(frappe.override_whitelisted_method(value))
 
 

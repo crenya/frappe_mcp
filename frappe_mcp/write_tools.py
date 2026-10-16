@@ -1,0 +1,460 @@
+"""Document lifecycle MCP tools: create, update, submit, cancel, amend and delete documents.
+
+Every write tool runs as the session user with Frappe's own permission checks (never
+`ignore_permissions`), after `check_write_access()` and `check_doctype(doctype, <ptype>)`.
+`values` are validated against the DocType meta before they reach the document. The tool's work
+runs under a savepoint: on failure it is rolled back to that savepoint and the attempt is logged
+to MCP Request Log, so the log row survives while the half-done change does not.
+"""
+
+import copy
+import json
+
+import frappe
+from frappe import _
+
+from frappe_mcp import audit
+from frappe_mcp.guards import (
+	NON_DATA_FIELDTYPES,
+	TABLE_FIELDTYPES,
+	ToolError,
+	canonical_name,
+	check_doctype,
+	check_reference_values,
+	check_write_access,
+	is_blocked,
+	strip_secrets,
+	to_tool_error,
+)
+
+SAVEPOINT = "frappe_mcp_write"
+CHILD_TABLE_MODES = ("replace", "append")
+# managed by Frappe or by a dedicated tool; never accepted in `values`
+FORBIDDEN_KEYS = {
+	"docstatus",
+	"owner",
+	"creation",
+	"modified_by",
+	"idx",
+	"amended_from",
+	"parent",
+	"parenttype",
+	"parentfield",
+}
+
+
+def _jsonable(value):
+	return json.loads(frappe.as_json(value))
+
+
+# ---------------------------------------------------------------- values
+
+
+def _writable_permlevels(meta):
+	if frappe.session.user == "Administrator":
+		return None
+	return set(meta.get_permlevel_access("write"))
+
+
+def _field(meta, key, permlevels, submitted):
+	"""Return the docfield for a writable key of `meta` or raise ToolError."""
+	if not isinstance(key, str) or key in FORBIDDEN_KEYS:
+		raise ToolError(_("Field {0} cannot be set; use the dedicated tool").format(repr(key)))
+	df = meta.get_field(key)
+	if (
+		not df
+		or (df.fieldtype in NON_DATA_FIELDTYPES and df.fieldtype not in TABLE_FIELDTYPES)
+		or getattr(df, "is_virtual", 0)
+	):
+		raise ToolError(_("Unknown field {0} in {1}").format(key, meta.name))
+	if df.fieldtype == "Password":
+		raise ToolError(_("Field {0} in {1} is not available").format(key, meta.name))
+	if permlevels is not None and (df.permlevel or 0) not in permlevels:
+		raise ToolError(_("Field {0} in {1} is not available").format(key, meta.name))
+	if submitted and not df.allow_on_submit:
+		raise ToolError(_("Field {0} in {1} cannot be changed after submission").format(key, meta.name))
+	return df
+
+
+def _clean_rows(df, rows, permlevels, submitted, existing_rows):
+	"""Validate child rows for table field `df`. `existing_rows`: row names of this table on this document."""
+	if not isinstance(rows, list):
+		raise ToolError(_("{0} must be a list of row objects").format(df.fieldname))
+	if not df.options or is_blocked(df.options):
+		raise ToolError(_("Field {0} is not available").format(df.fieldname))
+	child_meta = frappe.get_meta(df.options)
+	out = []
+	for row in rows:
+		if not isinstance(row, dict):
+			raise ToolError(_("Each row of {0} must be an object").format(df.fieldname))
+		clean = {}
+		for key, value in row.items():
+			if key == "doctype" and value == df.options:
+				continue
+			if key == "name":
+				if value not in existing_rows:
+					raise ToolError(
+						_("{0} row {1} does not belong to this document").format(df.fieldname, repr(value))
+					)
+				clean["name"] = value
+				continue
+			child_df = _field(child_meta, key, permlevels, submitted)
+			if child_df.fieldtype in TABLE_FIELDTYPES:
+				raise ToolError(_("Nested tables are not supported ({0})").format(key))
+			clean[key] = value
+		out.append(clean)
+	return out
+
+
+def _clean_values(meta, values, *, doc=None, submitted=False):
+	"""Validate `values` for a new document (`doc` None) or an existing one; return a cleaned copy.
+
+	Table values are lists of row dicts validated against the child meta. `modified` is accepted for
+	updates only so that Frappe's timestamp check can refuse a stale write.
+	"""
+	if values is None:
+		return {}
+	if not isinstance(values, dict):
+		raise ToolError(_("values must be an object of field values"))
+	permlevels = _writable_permlevels(meta)
+	out = {}
+	for key, value in values.items():
+		if key == "doctype" and value == meta.name:
+			continue
+		if key == "modified" and doc is not None:
+			if not isinstance(value, str) or not value:
+				raise ToolError(_("modified must be the document's timestamp string"))
+			out[key] = value
+			continue
+		if key == "name" and doc is None:
+			if not isinstance(value, str) or not value:
+				raise ToolError(_("name must be a non-empty string"))
+			out[key] = value
+			continue
+		df = _field(meta, key, permlevels, submitted)
+		if df.fieldtype in TABLE_FIELDTYPES:
+			existing = {row.name for row in doc.get(key) or []} if doc is not None else set()
+			out[key] = _clean_rows(df, value, permlevels, submitted, existing)
+		else:
+			out[key] = value
+	return out
+
+
+def _apply(doc, values, mode="replace"):
+	"""Set cleaned `values` on `doc`. Rows naming an existing row update it in place."""
+	meta = doc.meta
+	for key, value in values.items():
+		if key == "modified":
+			# Frappe compares this with the stored timestamp on save (TimestampMismatchError)
+			doc.modified = value
+			continue
+		df = meta.get_field(key) if key != "name" else None
+		if not df or df.fieldtype not in TABLE_FIELDTYPES:
+			doc.set(key, value)
+			continue
+		current = {row.name: row for row in doc.get(key) or []}
+		rows = []
+		for row in value:
+			if row.get("name"):
+				existing = current[row["name"]]
+				existing.update({k: v for k, v in row.items() if k != "name"})
+				rows.append(existing)
+			else:
+				rows.append(row)
+		if mode == "append":
+			# rows naming an existing row were updated in place above; only new rows are added
+			for row in rows:
+				if isinstance(row, dict):
+					doc.append(key, row)
+		else:
+			doc.set(key, [])
+			for row in rows:
+				doc.append(key, row)
+		for idx, row in enumerate(doc.get(key), start=1):
+			row.idx = idx
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _load(meta, name, ptype):
+	"""Fetch an existing document by its exact name and check `ptype` on it."""
+	if not isinstance(name, str) or not name:
+		raise ToolError(_("name must be a non-empty string"))
+	if meta.issingle:
+		if name != meta.name:
+			raise ToolError(_("{0} is a single DocType; use name {0}").format(meta.name))
+	elif not canonical_name(meta.name, name):
+		raise ToolError(_("{0} {1} not found").format(meta.name, name))
+	doc = frappe.get_doc(meta.name, name)
+	doc.check_permission(ptype)
+	check_reference_values(meta, doc)
+	return doc
+
+
+def _not_single(meta):
+	if meta.issingle:
+		raise ToolError(_("{0} is a single DocType; use update_document").format(meta.name))
+
+
+def _result(doc):
+	data = {
+		"doctype": doc.doctype,
+		"name": doc.name,
+		"docstatus": int(doc.docstatus or 0),
+		"modified": doc.modified,
+	}
+	doc.apply_fieldlevel_read_permissions()
+	full = doc.as_dict()
+	for key in [k for k in full if k.startswith("__")]:
+		full.pop(key)
+	data["doc"] = strip_secrets(doc.doctype, full)
+	return _jsonable(data)
+
+
+def _loggable(doctype, args):
+	"""Copy of the tool arguments with Password values removed (they are refused, but never logged)."""
+	args = copy.deepcopy(args)
+	values = args.get("values")
+	if isinstance(values, dict) and isinstance(doctype, str) and canonical_name("DocType", doctype):
+		try:
+			args["values"] = strip_secrets(doctype, values)
+		except Exception:
+			args["values"] = "<not logged>"
+	return args
+
+
+def _run(tool, args, work):
+	"""Run `work()` -> (doc, action, result) under a savepoint, with audit log and timeline comment."""
+	doctype, name = args.get("doctype"), args.get("name")
+	logged_args = _loggable(doctype, args)
+	frappe.db.savepoint(SAVEPOINT)
+	try:
+		check_write_access()
+		doc, action, result = work()
+	except Exception as e:
+		# undo the half-done change first, so that only the log rows written below survive
+		try:
+			frappe.db.rollback(save_point=SAVEPOINT)
+		except Exception:
+			frappe.db.rollback()
+		error = to_tool_error(e, tool)
+		audit.log_write(tool, doctype, name, None, logged_args, None, "Error", error=str(error))
+		raise error from None
+	if action:
+		audit.comment(doc, action)
+	audit.log_write(
+		tool,
+		doctype,
+		result.get("name"),
+		None,
+		logged_args,
+		{"name": result.get("name"), "docstatus": result.get("docstatus")},
+		"Success",
+	)
+	return result
+
+
+# ---------------------------------------------------------------- tools
+
+
+def create_document(*, doctype, values):
+	def work():
+		meta = check_doctype(doctype, "create")
+		_not_single(meta)
+		clean = _clean_values(meta, values)
+		doc = frappe.new_doc(meta.name)
+		_apply(doc, clean)
+		check_reference_values(meta, doc)
+		doc.insert()
+		return doc, "Created", _result(doc)
+
+	return _run("create_document", {"doctype": doctype, "values": values}, work)
+
+
+def update_document(*, doctype, name, values, child_tables_mode="replace"):
+	def work():
+		if child_tables_mode not in CHILD_TABLE_MODES:
+			raise ToolError(_("child_tables_mode must be one of: {0}").format(", ".join(CHILD_TABLE_MODES)))
+		meta = check_doctype(doctype, "write")
+		doc = _load(meta, name, "write")
+		if doc.docstatus == 2:
+			raise ToolError(
+				_("{0} {1} is cancelled and cannot be changed; use amend_document").format(meta.name, name)
+			)
+		clean = _clean_values(meta, values, doc=doc, submitted=doc.docstatus == 1)
+		if not clean:
+			raise ToolError(_("values must contain at least one field to change"))
+		_apply(doc, clean, child_tables_mode)
+		check_reference_values(meta, doc)
+		doc.save()
+		return doc, "Updated", _result(doc)
+
+	args = {"doctype": doctype, "name": name, "values": values, "child_tables_mode": child_tables_mode}
+	return _run("update_document", args, work)
+
+
+def submit_document(*, doctype, name):
+	def work():
+		meta = check_doctype(doctype, "submit")
+		_not_single(meta)
+		doc = _load(meta, name, "submit")
+		if doc.docstatus != 0:
+			raise ToolError(_("Only draft documents can be submitted"))
+		doc.submit()
+		return doc, "Submitted", _result(doc)
+
+	return _run("submit_document", {"doctype": doctype, "name": name}, work)
+
+
+def cancel_document(*, doctype, name):
+	def work():
+		meta = check_doctype(doctype, "cancel")
+		_not_single(meta)
+		doc = _load(meta, name, "cancel")
+		if doc.docstatus != 1:
+			raise ToolError(_("Only submitted documents can be cancelled"))
+		doc.cancel()
+		return doc, "Cancelled", _result(doc)
+
+	return _run("cancel_document", {"doctype": doctype, "name": name}, work)
+
+
+def amend_document(*, doctype, name, values=None):
+	def work():
+		meta = check_doctype(doctype, "amend")
+		check_doctype(doctype, "create")
+		_not_single(meta)
+		original = _load(meta, name, "amend")
+		if original.docstatus != 2:
+			raise ToolError(_("Only cancelled documents can be amended"))
+		clean = _clean_values(meta, values)
+		clean.pop("name", None)
+		doc = frappe.copy_doc(original)
+		doc.amended_from = original.name
+		# copy_doc keeps docstatus under tests; the amendment is always a fresh draft
+		for d in [doc, *doc.get_all_children()]:
+			d.docstatus = 0
+		_apply(doc, clean)
+		check_reference_values(meta, doc)
+		doc.insert()
+		return doc, "Amended", _result(doc)
+
+	return _run("amend_document", {"doctype": doctype, "name": name, "values": values}, work)
+
+
+def delete_document(*, doctype, name):
+	def work():
+		meta = check_doctype(doctype, "delete")
+		_not_single(meta)
+		doc = _load(meta, name, "delete")
+		frappe.delete_doc(meta.name, doc.name)
+		return doc, None, {"doctype": meta.name, "name": doc.name, "deleted": True}
+
+	return _run("delete_document", {"doctype": doctype, "name": name}, work)
+
+
+def get_new_document_defaults(*, doctype):
+	meta = check_doctype(doctype, "create")
+	_not_single(meta)
+	doc = frappe.new_doc(meta.name)
+	doc.apply_fieldlevel_read_permissions()
+	data = doc.as_dict()
+	for key in [k for k in data if k.startswith("__")]:
+		data.pop(key)
+	return _jsonable(strip_secrets(meta.name, data))
+
+
+# ---------------------------------------------------------------- registry
+
+_DOCTYPE = {"type": "string", "description": "Exact DocType name, e.g. 'Sales Invoice'"}
+_NAME = {"type": "string", "description": "Exact document name (ID)"}
+_VALUES = {
+	"type": "object",
+	"description": (
+		"Field values by fieldname (see describe_doctype). Child tables are lists of row objects, "
+		'e.g. {"items": [{"item_code": "X", "qty": 1}]}.'
+	),
+}
+
+READ_ANNOTATIONS = {"readOnlyHint": True, "openWorldHint": False}
+WRITE_ANNOTATIONS = {
+	"readOnlyHint": False,
+	"destructiveHint": True,
+	"idempotentHint": False,
+	"openWorldHint": False,
+}
+
+
+def _schema(properties, required=()):
+	return {
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"properties": properties,
+		"required": list(required),
+		"additionalProperties": False,
+	}
+
+
+WRITE_TOOLS = {
+	"create_document": {
+		"func": create_document,
+		"description": (
+			"Create a new document (saved as draft for submittable DocTypes). Use "
+			"get_new_document_defaults and describe_doctype to find required fields."
+		),
+		"inputSchema": _schema({"doctype": _DOCTYPE, "values": _VALUES}, ["doctype", "values"]),
+		"annotations": WRITE_ANNOTATIONS,
+	},
+	"update_document": {
+		"func": update_document,
+		"description": (
+			"Change fields of an existing document and save it. Submitted documents accept only "
+			"'allow on submit' fields. Child tables are replaced by the given rows (rows that carry an "
+			"existing row 'name' are updated in place) unless child_tables_mode is 'append'. Pass "
+			"values.modified from get_document to refuse the change if someone edited it meanwhile."
+		),
+		"inputSchema": _schema(
+			{
+				"doctype": _DOCTYPE,
+				"name": _NAME,
+				"values": _VALUES,
+				"child_tables_mode": {"type": "string", "enum": list(CHILD_TABLE_MODES)},
+			},
+			["doctype", "name", "values"],
+		),
+		"annotations": WRITE_ANNOTATIONS,
+	},
+	"submit_document": {
+		"func": submit_document,
+		"description": "Submit a draft document (docstatus 0 -> 1), e.g. post a Journal Entry.",
+		"inputSchema": _schema({"doctype": _DOCTYPE, "name": _NAME}, ["doctype", "name"]),
+		"annotations": WRITE_ANNOTATIONS,
+	},
+	"cancel_document": {
+		"func": cancel_document,
+		"description": "Cancel a submitted document (docstatus 1 -> 2).",
+		"inputSchema": _schema({"doctype": _DOCTYPE, "name": _NAME}, ["doctype", "name"]),
+		"annotations": WRITE_ANNOTATIONS,
+	},
+	"amend_document": {
+		"func": amend_document,
+		"description": (
+			"Create an amended draft copy (<name>-1) of a cancelled document, optionally changing values."
+		),
+		"inputSchema": _schema({"doctype": _DOCTYPE, "name": _NAME, "values": _VALUES}, ["doctype", "name"]),
+		"annotations": WRITE_ANNOTATIONS,
+	},
+	"delete_document": {
+		"func": delete_document,
+		"description": "Delete a draft or cancelled document (submitted documents must be cancelled first).",
+		"inputSchema": _schema({"doctype": _DOCTYPE, "name": _NAME}, ["doctype", "name"]),
+		"annotations": WRITE_ANNOTATIONS,
+	},
+	"get_new_document_defaults": {
+		"func": get_new_document_defaults,
+		"description": "Default values a new document of this DocType would get. Changes nothing.",
+		"inputSchema": _schema({"doctype": _DOCTYPE}, ["doctype"]),
+		"annotations": READ_ANNOTATIONS,
+	},
+}

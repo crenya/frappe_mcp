@@ -397,3 +397,64 @@ def check_action_args(args: dict) -> None:
 	for key, value in args.items():
 		if key in ACTION_DOCTYPE_KEYS and isinstance(value, str) and is_blocked(value):
 			raise ToolError(_("DocType {0} is not available to Claude").format(value))
+
+
+# Frappe exceptions whose message is meant for the user (bad input, missing permission, stale doc)
+EXPECTED_ERRORS = (frappe.ValidationError, frappe.NameError, frappe.PermissionError)
+
+
+def _plain(text) -> str:
+	from frappe.utils import strip_html
+
+	return strip_html(str(text or "")).strip()
+
+
+def _logged_messages() -> list[str]:
+	out = []
+	for entry in frappe.local.message_log or []:
+		if isinstance(entry, str):
+			try:
+				entry = frappe.parse_json(entry)
+			except Exception:
+				entry = {"message": entry}
+		message = entry.get("message") if isinstance(entry, dict) else entry
+		if isinstance(message, list | tuple):
+			out.extend(_plain(m) for m in message)
+		else:
+			out.append(_plain(message))
+	return [m for m in out if m]
+
+
+def _join(parts) -> str:
+	seen, out = set(), []
+	for part in parts:
+		part = (part or "").strip()
+		key = part.rstrip(".").lower()
+		if part and key not in seen:
+			seen.add(key)
+			out.append(part)
+	return " ".join(p if p.endswith((".", "!", "?", ":")) else p + "." for p in out)
+
+
+def to_tool_error(exc, tool) -> ToolError:
+	"""Turn any exception raised by a tool into a client-safe ToolError and clear Frappe's messages.
+
+	Validation-type errors keep Frappe's (HTML-stripped) text plus the `frappe.message_log` messages,
+	so Claude can correct the input and retry. Anything unexpected is logged to Error Log and
+	reported generically. Must be called inside the `except` block that caught `exc`.
+	"""
+	try:
+		if isinstance(exc, ToolError):
+			return exc
+		if isinstance(exc, frappe.PermissionError):
+			detail = _join([_plain(frappe.flags.get("error_message")), _plain(exc), *_logged_messages()])
+			return ToolError(_("No permission") + (": " + detail if detail else ""))
+		if isinstance(exc, frappe.DoesNotExistError):
+			return ToolError(_("Not found: {0}").format(_join([_plain(exc), *_logged_messages()])))
+		if isinstance(exc, EXPECTED_ERRORS):
+			return ToolError(_join([_plain(exc), *_logged_messages()]) or _("Invalid request"))
+		frappe.log_error(title="frappe_mcp tool error")
+		return ToolError(_("Internal error while running {0}").format(tool))
+	finally:
+		frappe.clear_messages()
+		frappe.flags.error_message = None

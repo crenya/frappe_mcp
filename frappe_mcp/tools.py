@@ -1,4 +1,4 @@
-"""Read-only MCP tools. Each tool takes its schema arguments as keyword arguments and returns a
+"""MCP tool registry and the read-only tools. Each tool takes its schema arguments as keyword arguments and returns a
 JSON-serialisable dict.
 
 All data access runs as the session user through Frappe's permission-checked APIs
@@ -26,9 +26,11 @@ from frappe_mcp.guards import (
 	parse_order_by,
 	readable_permlevels,
 	strip_secrets,
+	to_tool_error,
 	validate_fields,
 	validate_filters,
 )
+from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
 
 MAX_LISTED = 300
 AGGREGATE_FUNCTIONS = ("sum", "avg", "min", "max", "count")
@@ -404,16 +406,19 @@ def _schema(properties, required=()):
 TOOLS = {
 	"list_doctypes": {
 		"func": list_doctypes,
+		"annotations": READ_ANNOTATIONS,
 		"description": "List DocTypes (record types) you can read. Use to discover what data exists.",
 		"inputSchema": _schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA}),
 	},
 	"describe_doctype": {
 		"func": describe_doctype,
+		"annotations": READ_ANNOTATIONS,
 		"description": "Describe a DocType: its fields (name, label, type, options) and child tables.",
 		"inputSchema": _schema({"doctype": _DOCTYPE_SCHEMA}, ["doctype"]),
 	},
 	"search_documents": {
 		"func": search_documents,
+		"annotations": READ_ANNOTATIONS,
 		"description": (
 			"Search records of a DocType with optional filters, fields, ordering and paging. "
 			"Fields must be plain fieldnames of the DocType (see describe_doctype)."
@@ -432,16 +437,19 @@ TOOLS = {
 	},
 	"get_document": {
 		"func": get_document,
+		"annotations": READ_ANNOTATIONS,
 		"description": "Fetch one full record (including child tables) by DocType and name.",
 		"inputSchema": _schema({"doctype": _DOCTYPE_SCHEMA, "name": {"type": "string"}}, ["doctype", "name"]),
 	},
 	"count_documents": {
 		"func": count_documents,
+		"annotations": READ_ANNOTATIONS,
 		"description": "Count records of a DocType matching optional filters.",
 		"inputSchema": _schema({"doctype": _DOCTYPE_SCHEMA, "filters": _FILTERS_SCHEMA}, ["doctype"]),
 	},
 	"aggregate": {
 		"func": aggregate,
+		"annotations": READ_ANNOTATIONS,
 		"description": (
 			"Compute sum/avg/min/max/count over a DocType, optionally grouped by one field. "
 			"Result columns are named '<function>_<field>' (e.g. sum_grand_total, count_name)."
@@ -476,11 +484,13 @@ TOOLS = {
 	},
 	"list_reports": {
 		"func": list_reports,
+		"annotations": READ_ANNOTATIONS,
 		"description": "List reports you are allowed to run.",
 		"inputSchema": _schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA}),
 	},
 	"run_report": {
 		"func": run_report,
+		"annotations": READ_ANNOTATIONS,
 		"description": "Run a Query or Script report with filters and return columns plus the first rows.",
 		"inputSchema": _schema(
 			{
@@ -492,6 +502,7 @@ TOOLS = {
 		),
 	},
 }
+TOOLS.update(WRITE_TOOLS)
 
 
 _JSON_TYPES = {
@@ -539,25 +550,5 @@ def call_tool(name, args):
 
 	try:
 		return spec["func"](**args)
-	except ToolError:
-		frappe.clear_messages()
-		raise
-	except frappe.PermissionError:
-		frappe.clear_messages()
-		raise ToolError(_("No permission")) from None
-	except frappe.DoesNotExistError as e:
-		frappe.clear_messages()
-		raise ToolError(_("Not found: {0}").format(_clean(e))) from None
-	except frappe.ValidationError as e:
-		frappe.clear_messages()
-		raise ToolError(_clean(e) or _("Invalid request")) from None
-	except Exception:
-		frappe.clear_messages()
-		frappe.log_error(title="frappe_mcp tool error")
-		raise ToolError(_("Internal error while running {0}").format(name)) from None
-
-
-def _clean(exc):
-	from frappe.utils import strip_html
-
-	return strip_html(str(exc)).strip()
+	except Exception as e:
+		raise to_tool_error(e, name) from None

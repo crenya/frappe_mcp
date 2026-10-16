@@ -208,12 +208,13 @@ class TestMCPEndpoint(FrappeTestCase):
 
 	def test_tools_list(self):
 		tools = _json(_rpc("tools/list"))["result"]["tools"]
-		self.assertEqual(len(tools), 8)
 		self.assertEqual({t["name"] for t in tools}, set(TOOLS))
 		for tool in tools:
 			self.assertTrue(tool["description"])
 			self.assertEqual(tool["inputSchema"]["type"], "object")
-			self.assertIs(tool["annotations"]["readOnlyHint"], True)
+			self.assertIs(
+				tool["annotations"]["readOnlyHint"], TOOLS[tool["name"]]["annotations"]["readOnlyHint"]
+			)
 			self.assertIs(tool["annotations"]["openWorldHint"], False)
 			self.assertTrue(tool["annotations"]["title"])
 

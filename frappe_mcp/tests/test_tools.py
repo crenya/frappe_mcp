@@ -30,7 +30,18 @@ class TestToolRegistry(FrappeTestCase):
 			"list_reports",
 			"run_report",
 		}
-		self.assertEqual(set(TOOLS), expected)
+		write = {
+			"create_document",
+			"update_document",
+			"submit_document",
+			"cancel_document",
+			"amend_document",
+			"delete_document",
+			"get_new_document_defaults",
+		}
+		self.assertTrue(expected | write <= set(TOOLS))
+		for name in expected:
+			self.assertIs(TOOLS[name]["annotations"]["readOnlyHint"], True, name)
 		for name, spec in TOOLS.items():
 			self.assertTrue(callable(spec["func"]), name)
 			self.assertTrue(spec["description"], name)

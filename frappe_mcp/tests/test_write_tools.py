@@ -1,0 +1,407 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.model.document import Document
+from frappe.tests.utils import FrappeTestCase
+
+from frappe_mcp import api
+from frappe_mcp.guards import ToolError
+from frappe_mcp.tools import TOOLS, call_tool
+
+PARENT_DT = "MCP Test Submittable"
+CHILD_DT = "MCP Test Item"
+READ_ROLE = "_MCP Test Write Reader"
+READ_USER = "mcp_write_reader@example.com"
+WRITE_TOOLS = (
+	"create_document",
+	"update_document",
+	"submit_document",
+	"cancel_document",
+	"amend_document",
+	"delete_document",
+)
+
+
+def _call(_tool, **args):
+	return call_tool(_tool, args)
+
+
+def _make_doctypes():
+	for dt in (PARENT_DT, CHILD_DT):
+		if frappe.db.exists("DocType", dt):
+			frappe.delete_doc("DocType", dt, force=True)
+	frappe.get_doc(
+		{
+			"doctype": "DocType",
+			"name": CHILD_DT,
+			"module": "Frappe Mcp",
+			"custom": 1,
+			"istable": 1,
+			"fields": [
+				{"fieldname": "row_value", "label": "Row Value", "fieldtype": "Data"},
+				{"fieldname": "secret", "label": "Secret", "fieldtype": "Password"},
+			],
+		}
+	).insert()
+	frappe.get_doc(
+		{
+			"doctype": "DocType",
+			"name": PARENT_DT,
+			"module": "Frappe Mcp",
+			"custom": 1,
+			"is_submittable": 1,
+			"autoname": "hash",
+			"fields": [
+				{"fieldname": "subject", "label": "Test Subject", "fieldtype": "Data", "reqd": 1},
+				{"fieldname": "remarks", "label": "Remarks", "fieldtype": "Small Text", "allow_on_submit": 1},
+				{"fieldname": "items", "label": "Items", "fieldtype": "Table", "options": CHILD_DT},
+			],
+			"permissions": [
+				{
+					"role": "System Manager",
+					"read": 1,
+					"write": 1,
+					"create": 1,
+					"delete": 1,
+					"submit": 1,
+					"cancel": 1,
+					"amend": 1,
+				},
+				# DocPerm defaults write/create to 1: spell out the read-only row
+				{
+					"role": READ_ROLE,
+					"read": 1,
+					"write": 0,
+					"create": 0,
+					"delete": 0,
+					"submit": 0,
+					"cancel": 0,
+					"amend": 0,
+				},
+			],
+		}
+	).insert()
+
+
+class TestWriteTools(FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("Role", READ_ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": READ_ROLE, "desk_access": 1}).insert()
+		_make_doctypes()
+		if not frappe.db.exists("User", READ_USER):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": READ_USER,
+					"first_name": "MCP Write Reader",
+					"send_welcome_email": 0,
+					"user_type": "System User",
+				}
+			).insert()
+		frappe.get_doc("User", READ_USER).add_roles(READ_ROLE)
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		for dt in (PARENT_DT, CHILD_DT):
+			if frappe.db.exists("DocType", dt):
+				frappe.delete_doc("DocType", dt, force=True)
+		frappe.db.commit()
+		super().tearDownClass()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		settings = frappe.get_doc("MCP Settings")
+		self._orig = (settings.allow_write, [r.document_type for r in settings.blocked_doctypes])
+		self._settings(allow_write=1)
+		self.addCleanup(self._restore)
+
+	def _restore(self):
+		frappe.set_user("Administrator")
+		self._settings(allow_write=self._orig[0], blocked=self._orig[1])
+
+	def _settings(self, allow_write=None, blocked=None):
+		doc = frappe.get_doc("MCP Settings")
+		if allow_write is not None:
+			doc.allow_write = allow_write
+		if blocked is not None:
+			doc.set("blocked_doctypes", [{"document_type": dt} for dt in blocked])
+		doc.save()
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+
+	def _new_parent(self, **values):
+		return _call("create_document", doctype=PARENT_DT, values={"subject": "s", **values})
+
+	def _log(self, tool, name):
+		return frappe.get_all(
+			"MCP Request Log",
+			filters={"tool": tool, "reference_name": name},
+			fields=["status", "reference_doctype", "error"],
+		)
+
+	def _has_comment(self, doctype, name, action):
+		return frappe.db.exists(
+			"Comment",
+			{
+				"reference_doctype": doctype,
+				"reference_name": name,
+				"comment_type": "Info",
+				"content": f"{action} via Claude (MCP) by Administrator",
+			},
+		)
+
+	# ------------------------------------------------------------ lifecycle
+
+	def test_create_update_delete_todo(self):
+		res = _call("create_document", doctype="ToDo", values={"description": "_mcp write todo"})
+		self.assertEqual(set(res), {"doctype", "name", "docstatus", "modified", "doc"})
+		name = res["name"]
+		self.assertEqual(res["doctype"], "ToDo")
+		self.assertEqual(res["docstatus"], 0)
+		self.assertEqual(res["doc"]["description"], "_mcp write todo")
+		self.assertEqual(frappe.db.get_value("ToDo", name, "description"), "_mcp write todo")
+		self.assertTrue(self._has_comment("ToDo", name, "Created"))
+		self.assertEqual(self._log("create_document", name)[0].status, "Success")
+
+		res = _call("update_document", doctype="ToDo", name=name, values={"description": "changed"})
+		self.assertEqual(res["doc"]["description"], "changed")
+		self.assertEqual(frappe.db.get_value("ToDo", name, "description"), "changed")
+		self.assertTrue(self._has_comment("ToDo", name, "Updated"))
+		self.assertEqual(self._log("update_document", name)[0].status, "Success")
+
+		res = _call("delete_document", doctype="ToDo", name=name)
+		self.assertEqual(res, {"doctype": "ToDo", "name": name, "deleted": True})
+		self.assertFalse(frappe.db.exists("ToDo", name))
+		self.assertEqual(self._log("delete_document", name)[0].status, "Success")
+
+	def test_submit_cancel_amend(self):
+		res = self._new_parent(items=[{"row_value": "a"}])
+		name = res["name"]
+		res = _call("submit_document", doctype=PARENT_DT, name=name)
+		self.assertEqual(res["docstatus"], 1)
+		res = _call("cancel_document", doctype=PARENT_DT, name=name)
+		self.assertEqual(res["docstatus"], 2)
+		res = _call("amend_document", doctype=PARENT_DT, name=name, values={"subject": "amended"})
+		self.assertEqual(res["name"], f"{name}-1")
+		self.assertEqual(res["docstatus"], 0)
+		self.assertEqual(res["doc"]["amended_from"], name)
+		self.assertEqual(res["doc"]["subject"], "amended")
+		self.assertEqual([r["row_value"] for r in res["doc"]["items"]], ["a"])
+		for action in ("Created", "Submitted", "Cancelled"):
+			self.assertTrue(self._has_comment(PARENT_DT, name, action), action)
+		self.assertTrue(self._has_comment(PARENT_DT, f"{name}-1", "Amended"))
+		for tool in ("submit_document", "cancel_document"):
+			self.assertEqual(self._log(tool, name)[0].status, "Success", tool)
+
+	def test_amend_requires_cancelled(self):
+		name = self._new_parent()["name"]
+		with self.assertRaisesRegex(ToolError, "cancelled"):
+			_call("amend_document", doctype=PARENT_DT, name=name)
+
+	def test_get_new_document_defaults(self):
+		res = _call("get_new_document_defaults", doctype="ToDo")
+		self.assertEqual(res["doctype"], "ToDo")
+		self.assertEqual(res["status"], "Open")
+		self.assertFalse([k for k in res if k.startswith("__")])
+
+	# ------------------------------------------------------------ guards
+
+	def test_write_disabled(self):
+		self._settings(allow_write=0)
+		for tool, args in (
+			("create_document", {"doctype": "ToDo", "values": {"description": "x"}}),
+			("delete_document", {"doctype": "ToDo", "name": "x"}),
+		):
+			with self.assertRaisesRegex(ToolError, "Write access is disabled in MCP Settings"):
+				call_tool(tool, args)
+
+	def test_permission_refused(self):
+		draft = self._new_parent()["name"]
+		submitted = self._new_parent()["name"]
+		_call("submit_document", doctype=PARENT_DT, name=submitted)
+		cancelled = self._new_parent()["name"]
+		_call("submit_document", doctype=PARENT_DT, name=cancelled)
+		_call("cancel_document", doctype=PARENT_DT, name=cancelled)
+		frappe.set_user(READ_USER)
+		cases = (
+			("create_document", {"values": {"subject": "x"}}),
+			("update_document", {"name": draft, "values": {"subject": "x"}}),
+			("submit_document", {"name": draft}),
+			("cancel_document", {"name": submitted}),
+			("amend_document", {"name": cancelled}),
+			("delete_document", {"name": draft}),
+		)
+		for tool, args in cases:
+			with self.assertRaisesRegex(ToolError, "No permission", msg=tool):
+				call_tool(tool, {"doctype": PARENT_DT, **args})
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value(PARENT_DT, draft, "docstatus"), 0)
+		self.assertTrue(frappe.db.exists(PARENT_DT, draft))
+		self.assertEqual(self._log("submit_document", draft)[0].status, "Error")
+
+	def test_case_variant_doctype_refused(self):
+		for dt in ("todo", "TODO", "ToDo ", " ToDo"):
+			with self.assertRaisesRegex(ToolError, "Unknown DocType"):
+				_call("create_document", doctype=dt, values={"description": "x"})
+		name = _call("create_document", doctype="ToDo", values={"description": "x"})["name"]
+		with self.assertRaisesRegex(ToolError, "not found"):
+			_call("update_document", doctype="ToDo", name=name.upper(), values={"description": "y"})
+
+	def test_blocked_doctype_refused(self):
+		with self.assertRaisesRegex(ToolError, "not available to Claude"):
+			_call("create_document", doctype="User", values={"email": "x@example.com", "first_name": "x"})
+
+	def test_unknown_and_forbidden_fields_refused(self):
+		with self.assertRaisesRegex(ToolError, "Unknown field"):
+			_call("create_document", doctype="ToDo", values={"description": "x", "nope": 1})
+		for key in ("docstatus", "owner", "amended_from", "modified"):
+			with self.assertRaises(ToolError, msg=key):
+				_call("create_document", doctype="ToDo", values={"description": "x", key: "1"})
+
+	def test_update_submitted_non_allow_on_submit_refused(self):
+		name = self._new_parent()["name"]
+		_call("submit_document", doctype=PARENT_DT, name=name)
+		with self.assertRaisesRegex(ToolError, "subject.*cannot be changed after submission"):
+			_call("update_document", doctype=PARENT_DT, name=name, values={"subject": "changed"})
+		with self.assertRaisesRegex(ToolError, "items.*cannot be changed after submission"):
+			_call("update_document", doctype=PARENT_DT, name=name, values={"items": [{"row_value": "b"}]})
+		self.assertEqual(frappe.db.get_value(PARENT_DT, name, "subject"), "s")
+		res = _call("update_document", doctype=PARENT_DT, name=name, values={"remarks": "allowed"})
+		self.assertEqual(res["doc"]["remarks"], "allowed")
+		self.assertEqual(res["docstatus"], 1)
+
+	def test_update_cancelled_refused(self):
+		name = self._new_parent()["name"]
+		_call("submit_document", doctype=PARENT_DT, name=name)
+		_call("cancel_document", doctype=PARENT_DT, name=name)
+		with self.assertRaisesRegex(ToolError, "amend_document"):
+			_call("update_document", doctype=PARENT_DT, name=name, values={"remarks": "x"})
+
+	def test_child_table_password_field_refused(self):
+		with self.assertRaisesRegex(ToolError, "secret"):
+			self._new_parent(items=[{"row_value": "a", "secret": "hunter2"}])
+		name = self._new_parent(items=[{"row_value": "a"}])["name"]
+		with self.assertRaisesRegex(ToolError, "secret"):
+			_call(
+				"update_document",
+				doctype=PARENT_DT,
+				name=name,
+				values={"items": [{"row_value": "b", "secret": "hunter2"}]},
+			)
+		# the refused secret is not written to the audit log either
+		self.assertFalse(frappe.db.exists("MCP Request Log", {"arguments": ["like", "%hunter2%"]}))
+
+	def test_blocked_child_table_refused(self):
+		self._settings(blocked=[*self._orig[1], CHILD_DT])
+		with self.assertRaisesRegex(ToolError, "items"):
+			self._new_parent(items=[{"row_value": "a"}])
+
+	def test_child_rows_replace_and_append(self):
+		res = self._new_parent(items=[{"row_value": "a"}, {"row_value": "b"}])
+		name = res["name"]
+		first = res["doc"]["items"][0]["name"]
+		res = _call(
+			"update_document",
+			doctype=PARENT_DT,
+			name=name,
+			values={"items": [{"name": first, "row_value": "a2"}, {"row_value": "c"}]},
+		)
+		self.assertEqual([r["row_value"] for r in res["doc"]["items"]], ["a2", "c"])
+		self.assertEqual(res["doc"]["items"][0]["name"], first)
+		self.assertEqual([r["idx"] for r in res["doc"]["items"]], [1, 2])
+		res = _call(
+			"update_document",
+			doctype=PARENT_DT,
+			name=name,
+			values={"items": [{"row_value": "d"}]},
+			child_tables_mode="append",
+		)
+		self.assertEqual([r["row_value"] for r in res["doc"]["items"]], ["a2", "c", "d"])
+
+	def test_child_row_of_other_document_refused(self):
+		other = self._new_parent(items=[{"row_value": "theirs"}])
+		row = other["doc"]["items"][0]["name"]
+		mine = self._new_parent()["name"]
+		with self.assertRaisesRegex(ToolError, "row"):
+			_call(
+				"update_document",
+				doctype=PARENT_DT,
+				name=mine,
+				values={"items": [{"name": row, "row_value": "stolen"}]},
+			)
+		self.assertEqual(
+			frappe.db.get_value(CHILD_DT, row, ["parent", "row_value"]), (other["name"], "theirs")
+		)
+		with self.assertRaises(ToolError):
+			self._new_parent(items=[{"name": row, "row_value": "stolen"}])
+
+	def test_timestamp_mismatch_message(self):
+		name = _call("create_document", doctype="ToDo", values={"description": "ts"})["name"]
+		with self.assertRaisesRegex(ToolError, "Document has been modified after you have opened it"):
+			_call(
+				"update_document",
+				doctype="ToDo",
+				name=name,
+				values={"description": "stale", "modified": "2000-01-01 00:00:00.000000"},
+			)
+		self.assertEqual(frappe.db.get_value("ToDo", name, "description"), "ts")
+		self.assertEqual(frappe.local.message_log, [])
+		current = frappe.db.get_value("ToDo", name, "modified")
+		res = _call(
+			"update_document",
+			doctype="ToDo",
+			name=name,
+			values={"description": "fresh", "modified": str(current)},
+		)
+		self.assertEqual(res["doc"]["description"], "fresh")
+
+	def test_validation_message_surfaces(self):
+		with self.assertRaisesRegex(ToolError, "Test Subject") as ctx:
+			_call("create_document", doctype=PARENT_DT, values={"remarks": "no subject"})
+		self.assertNotIn("<", str(ctx.exception))
+		self.assertEqual(frappe.local.message_log, [])
+
+	def test_failure_rolled_back_and_logged(self):
+		orig = Document.run_post_save_methods
+		marker = "_mcp half done todo"
+
+		def boom(self):
+			if self.doctype == "ToDo":
+				raise frappe.ValidationError("boom after insert")
+			return orig(self)
+
+		with patch.object(Document, "run_post_save_methods", boom):
+			with self.assertRaisesRegex(ToolError, "boom after insert"):
+				_call("create_document", doctype="ToDo", values={"description": marker})
+		self.assertFalse(frappe.db.exists("ToDo", {"description": marker}))
+		rows = frappe.get_all(
+			"MCP Request Log",
+			filters={"tool": "create_document", "arguments": ["like", f"%{marker}%"]},
+			fields=["status", "error"],
+		)
+		self.assertEqual(len(rows), 1)
+		self.assertEqual(rows[0].status, "Error")
+		self.assertIn("boom after insert", rows[0].error)
+
+	def test_tools_list_annotations(self):
+		tools = api._dispatch(frappe.get_doc("MCP Settings"), "Administrator", 1, "tools/list", {})
+		tools = {t["name"]: t for t in tools["result"]["tools"]}
+		self.assertEqual(set(tools), set(TOOLS))
+		for name in WRITE_TOOLS:
+			ann = tools[name]["annotations"]
+			self.assertIs(ann["readOnlyHint"], False, name)
+			self.assertIs(ann["destructiveHint"], True, name)
+			self.assertIs(ann["idempotentHint"], False, name)
+			self.assertIs(ann["openWorldHint"], False, name)
+			self.assertTrue(ann["title"], name)
+		for name in ("search_documents", "get_document", "get_new_document_defaults"):
+			ann = tools[name]["annotations"]
+			self.assertIs(ann["readOnlyHint"], True, name)
+			self.assertIs(ann["openWorldHint"], False, name)
+			self.assertNotIn("destructiveHint", ann)

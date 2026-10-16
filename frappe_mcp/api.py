@@ -31,10 +31,12 @@ INTERNAL_ERROR = -32603
 SERVER_ERROR = -32000
 
 INSTRUCTIONS = (
-	"This is a read-only connector to the user's Frappe/ERPNext system: it can look up, search, "
-	"count, aggregate and report on records but never create, change or delete anything. Every "
-	"result respects the signed-in user's own permissions, so data they may not read is simply not "
-	"returned. Call describe_doctype before filtering or selecting fields on a DocType you are not "
+	"This connector works on the user's Frappe/ERPNext system as the signed-in user, limited by "
+	"their own permissions. Read tools look up, search, count, aggregate and report on records. "
+	"When an administrator has enabled writes, document tools can also create, update, submit, "
+	"cancel, amend and delete documents; every change is real, audited and shown on the "
+	"document's timeline, so confirm the intent before posting or cancelling. Call "
+	"describe_doctype (and get_new_document_defaults before creating) on a DocType you are not "
 	"familiar with, and use list_doctypes / list_reports to discover what is available."
 )
 
@@ -164,8 +166,7 @@ def _tool_definition(name, spec):
 		"inputSchema": spec["inputSchema"],
 		"annotations": {
 			"title": spec.get("title") or name.replace("_", " ").title(),
-			"readOnlyHint": True,
-			"openWorldHint": False,
+			**spec["annotations"],
 		},
 	}
 

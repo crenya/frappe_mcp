@@ -370,15 +370,30 @@ def check_method(dotted: str) -> str:
 		raise refusal
 	if is_method_blocked(dotted):
 		raise refusal
+	messages = list(frappe.local.message_log)
 	try:
 		fn = frappe.get_attr(dotted)
-		allowed = callable(fn)
-		if allowed:
-			frappe.is_whitelisted(fn)
+		if not callable(fn):
+			raise refusal
+		frappe.is_whitelisted(fn)
 	except Exception:
 		raise refusal from None
+	finally:
+		frappe.local.message_log = messages
 	# the resolved path may differ from the requested one (aliases): check it too
 	real = f"{getattr(fn, '__module__', '')}.{getattr(fn, '__name__', '')}"
 	if is_method_blocked(real):
 		raise refusal
 	return dotted
+
+
+ACTION_DOCTYPE_KEYS = {"doctype", "dt", "reference_doctype", "ref_doctype", "parenttype"}
+
+
+def check_action_args(args: dict) -> None:
+	"""Refuse a run_action call whose top-level doctype-like argument names a blocked DocType."""
+	if not isinstance(args, dict):
+		return
+	for key, value in args.items():
+		if key in ACTION_DOCTYPE_KEYS and isinstance(value, str) and is_blocked(value):
+			raise ToolError(_("DocType {0} is not available to Claude").format(value))

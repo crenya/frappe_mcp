@@ -83,6 +83,12 @@ DEFAULT_BLOCKED_METHODS = [
 	"frappe.core.doctype.system_settings.*",
 	"frappe.integrations.oauth2.*",
 	"frappe_mcp.*",
+	# generic dispatchers that bypass MCP's own policy
+	"frappe.desk.form.*",
+	"frappe.handler.*",
+	"frappe.desk.reportview.*",
+	"frappe.share.*",
+	"frappe.desk.query_report.*",
 ]
 
 DEFAULT_REDIRECT_URIS = [

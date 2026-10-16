@@ -6,7 +6,7 @@ from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 
 import frappe_mcp
-from frappe_mcp import api
+from frappe_mcp import api, audit
 from frappe_mcp.tools import TOOLS
 
 API_USER = "mcp_api_user@example.com"
@@ -292,14 +292,14 @@ class TestMCPEndpoint(FrappeTestCase):
 
 	def test_logging_failure_does_not_break_response(self):
 		self._set_settings(log_requests=1)
-		orig = api._insert_log
+		orig = audit._insert
 
 		def boom(**kwargs):
 			raise RuntimeError("log store down")
 
-		api._insert_log = boom
+		audit._insert = boom
 		try:
 			body = _json(_rpc("tools/call", {"name": "count_documents", "arguments": {"doctype": "ToDo"}}))
 		finally:
-			api._insert_log = orig
+			audit._insert = orig
 		self.assertIs(body["result"]["isError"], False)

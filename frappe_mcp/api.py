@@ -14,6 +14,7 @@ from frappe import _
 from werkzeug.wrappers import Response
 
 import frappe_mcp
+from frappe_mcp import audit
 from frappe_mcp.guards import ToolError
 from frappe_mcp.oauth import www_authenticate_header
 from frappe_mcp.settings import get_settings
@@ -21,7 +22,6 @@ from frappe_mcp.tools import TOOLS, call_tool
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
-MAX_LOGGED_ARGS = 2000
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -201,11 +201,11 @@ def _tools_call(settings, user, msg_id, params):
 		status = "Error"
 
 	if settings.log_requests:
-		_log(
+		audit.insert_log(
 			user=user,
 			method="tools/call",
 			tool=name,
-			arguments=_truncate(json.dumps(arguments, default=str, ensure_ascii=False)),
+			arguments=audit.json_field(arguments),
 			status=status,
 			row_count=row_count,
 			duration_ms=int((time.monotonic() - started) * 1000),
@@ -227,33 +227,7 @@ def _log_denied(settings, user, raw, message):
 				tool = params["name"]
 	except ValueError:
 		pass
-	_log(user=user, method=method, tool=tool, status="Denied", error=message)
-
-
-def _log(**fields):
-	"""Write an MCP Request Log row; a logging failure must never break the response."""
-	try:
-		frappe.db.savepoint("frappe_mcp_log")
-	except Exception:
-		return
-	try:
-		_insert_log(**fields)
-	except Exception:
-		try:
-			frappe.db.rollback(save_point="frappe_mcp_log")
-		except Exception:
-			pass
-
-
-def _insert_log(**fields):
-	for key in ("method", "tool", "error"):
-		if fields.get(key):
-			fields[key] = _truncate(str(fields[key]), 140 if key != "error" else MAX_LOGGED_ARGS)
-	frappe.get_doc({"doctype": "MCP Request Log", **fields}).insert(ignore_permissions=True)
-
-
-def _truncate(text, limit=MAX_LOGGED_ARGS):
-	return text if len(text) <= limit else text[: limit - 3] + "..."
+	audit.insert_log(user=user, method=method, tool=tool, status="Denied", error=message)
 
 
 def _result(msg_id, result):

@@ -248,3 +248,25 @@ after_migrate = "frappe_mcp.install.after_migrate"
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
 
+
+# MCP connector OAuth discovery
+# ------------------------------
+# Same mechanism Frappe uses for /.well-known/openid-configuration (frappe/hooks.py).
+
+website_redirects = [
+	{
+		"source": "/.well-known/oauth-protected-resource",
+		"target": "/api/method/frappe_mcp.oauth.protected_resource",
+	},
+	{
+		"source": "/.well-known/oauth-protected-resource/api/method/frappe_mcp.api.mcp",
+		"target": "/api/method/frappe_mcp.oauth.protected_resource",
+	},
+	{
+		"source": "/.well-known/oauth-authorization-server",
+		"target": "/api/method/frappe_mcp.oauth.authorization_server",
+	},
+]
+
+# adds WWW-Authenticate to 401s Frappe raises on the MCP endpoint before it runs
+after_request = ["frappe_mcp.oauth.after_request"]

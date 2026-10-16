@@ -1,0 +1,452 @@
+import base64
+import hashlib
+import json
+import secrets
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
+
+import frappe
+from frappe.app import application
+from frappe.integrations.oauth2 import encode_params
+from frappe.tests.test_api import make_request
+from frappe.tests.utils import FrappeTestCase
+from frappe.utils import get_url
+from werkzeug.test import Client, EnvironBuilder
+from werkzeug.wrappers import Request
+
+from frappe_mcp import oauth
+from frappe_mcp.settings import DEFAULT_REDIRECT_URIS
+
+MCP_PATH = "/api/method/frappe_mcp.api.mcp"
+CALLBACK = DEFAULT_REDIRECT_URIS[0]
+E2E_USER = "mcp_oauth_user@example.com"
+E2E_PASSWORD = "Mcp-OAuth_Test-9f2b!"
+E2E_ROLE = "_MCP OAuth Reader"
+
+
+def _set_request(method="GET", path="/", body=None, raw=None):
+	if raw is None and body is not None:
+		raw = json.dumps(body)
+	builder = EnvironBuilder(method=method, path=path, data=raw, content_type="application/json")
+	frappe.local.request = Request(builder.get_environ())
+
+
+def _json(response):
+	return json.loads(response.get_data(as_text=True))
+
+
+def _register(body):
+	_set_request("POST", "/api/method/frappe_mcp.oauth.register", body=body)
+	return oauth.register()
+
+
+def _pkce_pair():
+	verifier = secrets.token_urlsafe(48)
+	challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+	return verifier, challenge
+
+
+class TestOAuthMetadata(FrappeTestCase):
+	def setUp(self):
+		self._orig_request = getattr(frappe.local, "request", None)
+		_set_request()
+
+	def tearDown(self):
+		frappe.local.request = self._orig_request
+
+	def test_protected_resource(self):
+		res = oauth.protected_resource()
+		self.assertEqual(res.status_code, 200)
+		self.assertEqual(res.headers.get("Content-Type"), "application/json")
+		body = _json(res)
+		self.assertEqual(body["resource"], get_url(MCP_PATH))
+		self.assertEqual(body["authorization_servers"], [get_url()])
+		self.assertEqual(body["scopes_supported"], ["all", "openid"])
+		self.assertEqual(body["bearer_methods_supported"], ["header"])
+		self.assertEqual(body["resource_name"], frappe.local.site)
+
+	def test_authorization_server(self):
+		body = _json(oauth.authorization_server())
+		site = get_url()
+		self.assertEqual(body["issuer"], site)
+		self.assertEqual(
+			body["authorization_endpoint"], f"{site}/api/method/frappe.integrations.oauth2.authorize"
+		)
+		self.assertEqual(body["token_endpoint"], f"{site}/api/method/frappe.integrations.oauth2.get_token")
+		self.assertEqual(
+			body["revocation_endpoint"], f"{site}/api/method/frappe.integrations.oauth2.revoke_token"
+		)
+		self.assertEqual(body["registration_endpoint"], f"{site}/api/method/frappe_mcp.oauth.register")
+		self.assertEqual(body["response_types_supported"], ["code"])
+		self.assertEqual(body["grant_types_supported"], ["authorization_code", "refresh_token"])
+		self.assertEqual(body["code_challenge_methods_supported"], ["S256"])
+		self.assertEqual(
+			body["token_endpoint_auth_methods_supported"],
+			["client_secret_post", "client_secret_basic", "none"],
+		)
+		self.assertEqual(body["scopes_supported"], ["all", "openid"])
+
+	def test_www_authenticate_header(self):
+		self.assertEqual(
+			oauth.www_authenticate_header(),
+			f'Bearer resource_metadata="{get_url()}/.well-known/oauth-protected-resource"',
+		)
+
+	def test_well_known_redirect_hooks(self):
+		redirects = {r["source"]: r["target"] for r in frappe.get_hooks("website_redirects")}
+		self.assertEqual(
+			redirects.get("/.well-known/oauth-protected-resource"),
+			"/api/method/frappe_mcp.oauth.protected_resource",
+		)
+		self.assertEqual(
+			redirects.get("/.well-known/oauth-protected-resource/api/method/frappe_mcp.api.mcp"),
+			"/api/method/frappe_mcp.oauth.protected_resource",
+		)
+		self.assertEqual(
+			redirects.get("/.well-known/oauth-authorization-server"),
+			"/api/method/frappe_mcp.oauth.authorization_server",
+		)
+
+
+class TestAfterRequestHook(FrappeTestCase):
+	def _response(self, status, headers=None):
+		from werkzeug.wrappers import Response
+
+		return Response("{}", status=status, headers=headers or {})
+
+	def _request(self, path):
+		return Request(EnvironBuilder(method="POST", path=path).get_environ())
+
+	def test_hook_registered(self):
+		self.assertIn("frappe_mcp.oauth.after_request", frappe.get_hooks("after_request"))
+
+	def test_adds_header_on_mcp_401(self):
+		for path in (MCP_PATH, "/api/v1/method/frappe_mcp.api.mcp", "/api/v2/method/frappe_mcp.api.mcp"):
+			response = self._response(401)
+			oauth.after_request(response, self._request(path))
+			self.assertEqual(response.headers.get("WWW-Authenticate"), oauth.www_authenticate_header(), path)
+
+	def test_ignores_other_paths_and_statuses(self):
+		response = self._response(401)
+		oauth.after_request(response, self._request("/api/method/frappe.auth.get_logged_user"))
+		self.assertIsNone(response.headers.get("WWW-Authenticate"))
+
+		response = self._response(403)
+		oauth.after_request(response, self._request(MCP_PATH))
+		self.assertIsNone(response.headers.get("WWW-Authenticate"))
+
+	def test_keeps_existing_header_and_tolerates_none(self):
+		response = self._response(401, {"WWW-Authenticate": "Bearer"})
+		oauth.after_request(response, self._request(MCP_PATH))
+		self.assertEqual(response.headers.get("WWW-Authenticate"), "Bearer")
+		oauth.after_request(None, self._request(MCP_PATH))
+
+
+class TestDynamicClientRegistration(FrappeTestCase):
+	def setUp(self):
+		self._orig_request = getattr(frappe.local, "request", None)
+		frappe.set_user("Guest")
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.local.request = self._orig_request
+		frappe.db.rollback()
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+
+	def test_register_creates_client(self):
+		res = _register(
+			{
+				"client_name": "Claude",
+				"redirect_uris": [CALLBACK],
+				"grant_types": ["authorization_code", "refresh_token"],
+				"response_types": ["code"],
+				"token_endpoint_auth_method": "none",
+			}
+		)
+		self.assertEqual(res.status_code, 201)
+		self.assertEqual(res.headers.get("Cache-Control"), "no-store")
+		body = _json(res)
+		self.assertTrue(body["client_id"])
+		self.assertTrue(body["client_secret"])
+		self.assertIsInstance(body["client_id_issued_at"], int)
+		self.assertEqual(body["client_secret_expires_at"], 0)
+		self.assertEqual(body["redirect_uris"], [CALLBACK])
+		self.assertEqual(body["grant_types"], ["authorization_code", "refresh_token"])
+		self.assertEqual(body["response_types"], ["code"])
+		self.assertEqual(body["token_endpoint_auth_method"], "none")
+		self.assertEqual(body["client_name"], "Claude")
+
+		frappe.set_user("Administrator")
+		client = frappe.get_doc("OAuth Client", body["client_id"])
+		self.assertEqual(client.client_secret, body["client_secret"])
+		self.assertEqual(client.redirect_uris, CALLBACK)
+		self.assertEqual(client.default_redirect_uri, CALLBACK)
+		self.assertEqual(client.grant_type, "Authorization Code")
+		self.assertEqual(client.response_type, "Code")
+		self.assertEqual(client.scopes, "all openid")
+		self.assertEqual(client.skip_authorization, 0)
+		self.assertTrue(client.app_name.startswith("Claude"))
+
+	def test_register_multiple_uris_uses_frappe_delimiter(self):
+		from frappe.oauth import get_url_delimiter
+
+		res = _register({"redirect_uris": DEFAULT_REDIRECT_URIS})
+		self.assertEqual(res.status_code, 201)
+		body = _json(res)
+		self.assertEqual(body["client_name"], "Claude")
+		self.assertEqual(body["token_endpoint_auth_method"], "client_secret_post")
+		frappe.set_user("Administrator")
+		client = frappe.get_doc("OAuth Client", body["client_id"])
+		self.assertEqual(client.redirect_uris.split(get_url_delimiter()), DEFAULT_REDIRECT_URIS)
+		self.assertEqual(client.default_redirect_uri, DEFAULT_REDIRECT_URIS[0])
+
+	def test_disallowed_redirect_400(self):
+		before = frappe.db.count("OAuth Client")
+		res = _register({"redirect_uris": [CALLBACK, "https://evil.example.com/callback"]})
+		self.assertEqual(res.status_code, 400)
+		self.assertEqual(_json(res)["error"], "invalid_redirect_uri")
+		self.assertEqual(frappe.db.count("OAuth Client"), before)
+
+	def test_missing_or_bad_redirect_400(self):
+		for body in ({}, {"redirect_uris": []}, {"redirect_uris": CALLBACK}, {"redirect_uris": [None]}):
+			res = _register(body)
+			self.assertEqual(res.status_code, 400, body)
+			self.assertEqual(_json(res)["error"], "invalid_redirect_uri", body)
+
+	def test_bad_metadata_400(self):
+		res = _register({"redirect_uris": [CALLBACK], "grant_types": ["client_credentials"]})
+		self.assertEqual(res.status_code, 400)
+		self.assertEqual(_json(res)["error"], "invalid_client_metadata")
+
+		res = _register({"redirect_uris": [CALLBACK], "response_types": ["token"]})
+		self.assertEqual(res.status_code, 400)
+
+		_set_request("POST", "/api/method/frappe_mcp.oauth.register", raw="[1, 2]")
+		self.assertEqual(oauth.register().status_code, 400)
+
+	def test_disabled_403(self):
+		frappe.set_user("Administrator")
+		frappe.db.set_single_value("MCP Settings", "enabled", 0)
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		frappe.set_user("Guest")
+		res = _register({"redirect_uris": [CALLBACK]})
+		self.assertEqual(res.status_code, 403)
+
+	def test_rate_limit_429(self):
+		with patch.object(oauth, "MAX_CLIENTS_PER_DAY", 0):
+			res = _register({"redirect_uris": [CALLBACK]})
+		self.assertEqual(res.status_code, 429)
+
+
+class TestOAuthEndToEnd(FrappeTestCase):
+	"""Full flow through the real WSGI app (same technique as frappe/tests/test_oauth20.py):
+	discovery -> DCR -> login -> authorize (consent) -> approve -> token (PKCE S256) -> MCP with Bearer."""
+
+	site = frappe.local.site
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		settings = frappe.get_single("MCP Settings")
+		cls._orig_settings = (settings.enabled, [r.role for r in settings.allowed_roles])
+		settings.enabled = 1
+		settings.set("allowed_roles", [])
+		settings.save(ignore_permissions=True)
+
+		if not frappe.db.exists("Role", E2E_ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": E2E_ROLE, "desk_access": 1}).insert()
+		if frappe.db.exists("User", E2E_USER):
+			frappe.delete_doc("User", E2E_USER, force=True, ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": E2E_USER,
+				"first_name": "MCP OAuth",
+				"send_welcome_email": 0,
+				"user_type": "System User",
+				"new_password": E2E_PASSWORD,
+				"roles": [{"role": E2E_ROLE}],
+			}
+		).insert(ignore_permissions=True)
+		frappe.db.commit()
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.db.rollback()  # drop the stale snapshot before deleting rows the requests wrote
+		frappe.set_user("Administrator")
+		for client in getattr(cls, "_clients", []):
+			for doctype in ("OAuth Bearer Token", "OAuth Authorization Code"):
+				frappe.db.delete(doctype, {"client": client})
+			frappe.delete_doc("OAuth Client", client, force=True, ignore_permissions=True)
+		frappe.delete_doc("User", E2E_USER, force=True, ignore_permissions=True)
+		settings = frappe.get_single("MCP Settings")
+		settings.enabled = cls._orig_settings[0]
+		settings.set("allowed_roles", [{"role": r} for r in cls._orig_settings[1]])
+		settings.save(ignore_permissions=True)
+		frappe.db.commit()
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		super().tearDownClass()
+
+	def setUp(self):
+		self.api = Client(application, use_cookies=False)
+		self.browser = Client(application, use_cookies=True)
+
+	def _call(self, client, method, path, **kwargs):
+		# same Host as get_url() in this process, so URLs built inside requests match
+		kwargs.setdefault("base_url", get_url())
+		return make_request(target=getattr(client, method), args=(path,), kwargs=kwargs, site=self.site)
+
+	def _mcp(self, message, token=None, authorization=None):
+		headers = {"Accept": "application/json, text/event-stream"}
+		if token:
+			headers["Authorization"] = f"Bearer {token}"
+		if authorization:
+			headers["Authorization"] = authorization
+		return self._call(self.api, "post", MCP_PATH, json=message, headers=headers)
+
+	def test_full_flow(self):
+		expected_header = f'Bearer resource_metadata="{get_url()}/.well-known/oauth-protected-resource"'
+
+		# 1. unauthenticated MCP call -> 401 pointing to the protected resource metadata
+		res = self._mcp({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+		self.assertEqual(res.status_code, 401)
+		self.assertEqual(res.headers.get("WWW-Authenticate"), expected_header)
+
+		# 1b. Authorization header that resolves to Guest: Frappe rejects before mcp(); the
+		# after_request hook must still add the header
+		for bad in ("Bearer not-a-real-token", "token nokey:nosecret"):
+			res = self._mcp({"jsonrpc": "2.0", "id": 1, "method": "ping"}, authorization=bad)
+			self.assertEqual(res.status_code, 401, bad)
+			self.assertEqual(res.headers.get("WWW-Authenticate"), expected_header, bad)
+
+		# 2. discovery through the /.well-known redirects
+		for path in (
+			"/.well-known/oauth-protected-resource",
+			"/.well-known/oauth-protected-resource/api/method/frappe_mcp.api.mcp",
+		):
+			res = self._call(self.api, "get", path, follow_redirects=True)
+			self.assertEqual(res.status_code, 200, path)
+			self.assertEqual(res.json["resource"], get_url(MCP_PATH), path)
+		res = self._call(self.api, "get", "/.well-known/oauth-authorization-server", follow_redirects=True)
+		self.assertEqual(res.status_code, 200)
+		metadata = res.json
+		self.assertIn("S256", metadata["code_challenge_methods_supported"])
+		registration_path = urlparse(metadata["registration_endpoint"]).path
+		token_path = urlparse(metadata["token_endpoint"]).path
+		authorize_path = urlparse(metadata["authorization_endpoint"]).path
+		revoke_path = urlparse(metadata["revocation_endpoint"]).path
+
+		# 3. dynamic client registration (as Guest, no cookies)
+		res = self._call(
+			self.api,
+			"post",
+			registration_path,
+			json={
+				"client_name": "Claude",
+				"redirect_uris": [CALLBACK],
+				"grant_types": ["authorization_code", "refresh_token"],
+				"response_types": ["code"],
+				"token_endpoint_auth_method": "client_secret_post",
+			},
+		)
+		self.assertEqual(res.status_code, 201, res.get_data(as_text=True))
+		client_id, client_secret = res.json["client_id"], res.json["client_secret"]
+		type(self)._clients = [*getattr(type(self), "_clients", []), client_id]
+
+		# 4. the user logs in in the browser
+		res = self._call(
+			self.browser, "post", "/api/method/login", data={"usr": E2E_USER, "pwd": E2E_PASSWORD}
+		)
+		self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+		self.assertEqual(frappe.db.get_value("User", E2E_USER, "user_type"), "System User")
+
+		# 5. authorize with PKCE S256 -> consent screen (skip_authorization is 0 for DCR clients)
+		verifier, challenge = _pkce_pair()
+		params = {
+			"response_type": "code",
+			"client_id": client_id,
+			"redirect_uri": CALLBACK,
+			"code_challenge": challenge,
+			"code_challenge_method": "S256",
+			"state": "xyz-state",
+			"resource": get_url(MCP_PATH),
+		}
+		res = self._call(self.browser, "get", authorize_path, query_string=params)
+		if res.status_code == 200:
+			self.assertIn("frappe.integrations.oauth2.approve", res.get_data(as_text=True))
+		else:  # OAuth Provider Settings "Auto" skip with existing active tokens
+			self.assertIn(res.status_code, (301, 302, 303), res.get_data(as_text=True)[:2000])
+
+		# 6. the user clicks Allow -> redirect to claude.ai with the code
+		res = self._call(
+			self.browser, "get", "/api/method/frappe.integrations.oauth2.approve?" + encode_params(params)
+		)
+		self.assertIn(res.status_code, (301, 302, 303), res.get_data(as_text=True))
+		location = urlparse(res.headers["Location"])
+		self.assertEqual(f"{location.scheme}://{location.netloc}{location.path}", CALLBACK)
+		query = parse_qs(location.query)
+		self.assertEqual(query["state"], ["xyz-state"])
+		code = query["code"][0]
+
+		token_request = {
+			"grant_type": "authorization_code",
+			"code": code,
+			"redirect_uri": CALLBACK,
+			"client_id": client_id,
+			"client_secret": client_secret,
+			"resource": get_url(MCP_PATH),
+		}
+
+		# 7a. PKCE is enforced: wrong verifier is refused
+		res = self._call(self.api, "post", token_path, data={**token_request, "code_verifier": "wrong" * 10})
+		self.assertEqual(res.status_code, 400)
+		self.assertFalse(res.json.get("access_token"))
+
+		# 7b. right verifier -> bearer token
+		res = self._call(self.api, "post", token_path, data={**token_request, "code_verifier": verifier})
+		self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+		token = res.json
+		self.assertEqual(token["token_type"], "Bearer")
+		self.assertTrue(token["access_token"])
+		self.assertTrue(token["refresh_token"])
+
+		# 8. MCP calls with the Bearer token run as that user
+		res = self._mcp(
+			{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+			token=token["access_token"],
+		)
+		self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+		self.assertEqual(res.json["result"]["serverInfo"]["name"], "frappe_mcp")
+
+		res = self._mcp({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, token=token["access_token"])
+		self.assertEqual(res.status_code, 200)
+		self.assertEqual(len(res.json["result"]["tools"]), 8)
+
+		res = self._mcp(
+			{
+				"jsonrpc": "2.0",
+				"id": 3,
+				"method": "tools/call",
+				"params": {"name": "list_doctypes", "arguments": {}},
+			},
+			token=token["access_token"],
+		)
+		self.assertEqual(res.status_code, 200)
+		self.assertFalse(res.json["result"]["isError"], res.get_data(as_text=True))
+
+		frappe.db.rollback()  # new snapshot: the requests committed in their own connections
+		self.assertEqual(frappe.db.get_value("OAuth Bearer Token", token["access_token"], "user"), E2E_USER)
+
+		# 9. revoked token -> 401 with WWW-Authenticate again (via the after_request hook)
+		res = self._call(
+			self.api,
+			"post",
+			revoke_path,
+			data={"token": token["access_token"], "token_type_hint": "access_token", "client_id": client_id},
+		)
+		self.assertEqual(res.status_code, 200)
+		res = self._mcp({"jsonrpc": "2.0", "id": 4, "method": "ping"}, token=token["access_token"])
+		self.assertEqual(res.status_code, 401)
+		self.assertEqual(res.headers.get("WWW-Authenticate"), expected_header)

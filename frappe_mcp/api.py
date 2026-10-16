@@ -15,6 +15,7 @@ from werkzeug.wrappers import Response
 
 import frappe_mcp
 from frappe_mcp.guards import ToolError
+from frappe_mcp.oauth import www_authenticate_header
 from frappe_mcp.settings import get_settings
 from frappe_mcp.tools import TOOLS, call_tool
 
@@ -51,7 +52,7 @@ def mcp():
 	if request.method != "POST":
 		# no SSE stream (GET) and no sessions to terminate (DELETE)
 		return _json_response(
-			_error(None, METHOD_NOT_FOUND, _("Method not allowed; use POST")),
+			_error(None, SERVER_ERROR, _("Method not allowed; use POST")),
 			status=405,
 			headers={"Allow": "POST"},
 		)
@@ -67,17 +68,16 @@ def mcp():
 		return _json_response(_error(None, SERVER_ERROR, e.message), status=e.status)
 
 	if user == "Guest":
-		resource_metadata = f"{frappe.utils.get_url()}/.well-known/oauth-protected-resource"
 		return _json_response(
 			_error(None, SERVER_ERROR, _("Authentication required")),
 			status=401,
-			headers={"WWW-Authenticate": f'Bearer resource_metadata="{resource_metadata}"'},
+			headers={"WWW-Authenticate": www_authenticate_header()},
 		)
 
 	try:
 		message = json.loads(raw)
 	except ValueError:
-		return _json_response(_error(None, PARSE_ERROR, _("Parse error: body is not valid JSON")))
+		return _json_response(_error(None, PARSE_ERROR, _("Parse error: body is not valid JSON")), status=400)
 
 	if isinstance(message, list):
 		return _json_response(_error(None, INVALID_REQUEST, _("Invalid Request: batching not supported")))
@@ -91,7 +91,9 @@ def mcp():
 	msg_id = message.get("id")
 	method = message.get("method")
 	if message.get("jsonrpc") != "2.0" or not isinstance(method, str) or not method:
-		return _json_response(_error(msg_id, INVALID_REQUEST, _("Invalid Request")))
+		# a message without an id is a notification we cannot accept: HTTP error, not 202
+		status = 200 if "id" in message else 400
+		return _json_response(_error(msg_id, INVALID_REQUEST, _("Invalid Request")), status=status)
 
 	if "id" not in message:
 		# notification (e.g. notifications/initialized): no response body

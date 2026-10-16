@@ -97,6 +97,7 @@ class TestMCPEndpoint(FrappeTestCase):
 			res = _request(method=method)
 			self.assertEqual(res.status_code, 405, method)
 			self.assertEqual(res.headers.get("Allow"), "POST")
+			self.assertEqual(_json(res)["error"]["code"], -32000)
 
 	def test_get_405_even_for_guest(self):
 		frappe.set_user("Guest")
@@ -120,14 +121,16 @@ class TestMCPEndpoint(FrappeTestCase):
 		self.assertIn("error", body)
 
 	def test_role_restriction_403(self):
-		self._set_settings(allowed_roles=[GATE_ROLE])
+		self._set_settings(allowed_roles=[GATE_ROLE], log_requests=1)
 		frappe.set_user(API_USER)
 		res = _rpc("tools/list")
 		self.assertEqual(res.status_code, 403)
 		self.assertIn("error", _json(res))
 		frappe.set_user("Administrator")
 		self.assertTrue(
-			frappe.db.exists("MCP Request Log", {"user": API_USER, "status": "Denied", "method": "tools/list"})
+			frappe.db.exists(
+				"MCP Request Log", {"user": API_USER, "status": "Denied", "method": "tools/list"}
+			)
 		)
 
 	def test_role_restriction_allows_member(self):
@@ -148,8 +151,18 @@ class TestMCPEndpoint(FrappeTestCase):
 
 	def test_invalid_json(self):
 		res = _request(raw="{not json")
-		self.assertEqual(res.status_code, 200)
+		self.assertEqual(res.status_code, 400)
 		self.assertEqual(_json(res)["error"]["code"], -32700)
+
+	def test_rejected_notification_400(self):
+		# a message without an id that we cannot accept: HTTP 400, JSON-RPC error body with id null
+		res = _request(body={"method": "notifications/initialized"})
+		self.assertEqual(res.status_code, 400)
+		body = _json(res)
+		self.assertEqual(body["error"]["code"], -32600)
+		self.assertIsNone(body["id"])
+		res = _request(body={"jsonrpc": "2.0"})
+		self.assertEqual(res.status_code, 400)
 
 	def test_batch_rejected(self):
 		res = _request(body=[{"jsonrpc": "2.0", "id": 1, "method": "ping"}])
@@ -215,7 +228,9 @@ class TestMCPEndpoint(FrappeTestCase):
 		self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
 
 	def test_tools_call_tool_error_is_result(self):
-		body = _json(_rpc("tools/call", {"name": "get_document", "arguments": {"doctype": "User", "name": "x"}}))
+		body = _json(
+			_rpc("tools/call", {"name": "get_document", "arguments": {"doctype": "User", "name": "x"}})
+		)
 		self.assertNotIn("error", body)
 		result = body["result"]
 		self.assertIs(result["isError"], True)

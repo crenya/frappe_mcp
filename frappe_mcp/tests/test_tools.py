@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.permissions import add_permission, reset_perms
@@ -198,6 +199,34 @@ class TestToolsAdmin(FrappeTestCase):
 		self.assertEqual(len(res["rows"]), 2)
 		json.dumps(res)
 
+	def test_list_doctypes_excludes_virtual(self):
+		from frappe_mcp import guards
+
+		unblocked = [dt for dt in guards.blocked_doctypes() if dt not in ("RQ Job", "RQ Worker")]
+		with patch("frappe_mcp.guards.blocked_doctypes", return_value=unblocked):
+			names = [d["name"] for d in _call("list_doctypes", search="RQ ")["doctypes"]]
+		self.assertNotIn("RQ Job", names)
+		self.assertNotIn("RQ Worker", names)
+
+	def test_run_report_default_filters_only_without_caller_filters(self):
+		import frappe.desk.query_report as query_report
+
+		with patch.object(query_report, "run", return_value={"columns": [], "result": []}) as run:
+			_call("run_report", report_name="Addresses And Contacts", filters={"reference_doctype": "ToDo"})
+			self.assertIs(run.call_args.kwargs["are_default_filters"], False)
+			_call("run_report", report_name="Addresses And Contacts")
+			self.assertIs(run.call_args.kwargs["are_default_filters"], True)
+
+	def test_prepared_reports_refused_and_not_listed(self):
+		frappe.db.set_value("Report", "Addresses And Contacts", "prepared_report", 1)
+		try:
+			with self.assertRaisesRegex(ToolError, "runs in the background"):
+				_call("run_report", report_name="Addresses And Contacts")
+			names = [r["name"] for r in _call("list_reports", search="Addresses And Contacts")["reports"]]
+			self.assertNotIn("Addresses And Contacts", names)
+		finally:
+			frappe.db.set_value("Report", "Addresses And Contacts", "prepared_report", 0)
+
 	def test_run_report_unknown(self):
 		with self.assertRaises(ToolError):
 			_call("run_report", report_name="No Such Report Xyz")
@@ -327,8 +356,24 @@ class TestIndirectLeak(FrappeTestCase):
 			"Scheduled Job Log",
 			"Integration Request",
 			"Webhook Request Log",
+			"Email Queue",
+			"Email Queue Recipient",
+			"RQ Job",
+			"RQ Worker",
+			"Recorder",
+			"Console Log",
+			"Google Settings",
+			"Webhook",
+			"Webhook Header",
+			"SMS Settings",
+			"SMS Parameter",
+			"LDAP Settings",
+			"Dropbox Settings",
+			"S3 Backup Settings",
+			"Woocommerce Settings",
 		):
 			self.assertIn(dt, DEFAULT_BLOCKED)
+		self.assertEqual(len(DEFAULT_BLOCKED), len(set(DEFAULT_BLOCKED)))
 
 	def test_comment_on_blocked_doctype_hidden(self):
 		res = _call(

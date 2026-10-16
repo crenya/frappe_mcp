@@ -2,37 +2,60 @@ import frappe
 
 MAX_ROWS_CAP = 1000
 
+# Seeded into MCP Settings > Blocked DocTypes by install.ensure_defaults, only for DocTypes that
+# exist on the site (so app-specific entries apply once their app is installed).
 DEFAULT_BLOCKED = [
+	# users, roles and sessions
 	"User",
 	"Has Role",
 	"User Permission",
 	"Role Profile",
+	"Session Default Settings",
+	# OAuth, login and stored credentials
 	"OAuth Client",
 	"OAuth Bearer Token",
 	"OAuth Authorization Code",
 	"OAuth Provider Settings",
-	"Email Account",
-	"Access Log",
-	"Activity Log",
-	"Error Log",
-	"Request Log",
-	"Session Default Settings",
 	"Social Login Key",
 	"Connected App",
 	"Token Cache",
+	"LDAP Settings",
+	# this app
 	"MCP Settings",
 	"MCP Request Log",
-	# indirect leakage: these hold copies/diffs/payloads of arbitrary documents
+	# logs and system internals
+	"Access Log",
+	"Activity Log",
+	"Console Log",
+	"Error Log",
+	"Request Log",
+	"Scheduled Job Log",
+	"RQ Job",
+	"RQ Worker",
+	"Recorder",
+	# email and outgoing messages (full message bodies, recipients)
+	"Email Account",
+	"Email Queue",
+	"Email Queue Recipient",
+	"SMS Settings",
+	"SMS Parameter",
+	# integrations: secrets, endpoints and request payloads
+	"Webhook",
+	"Webhook Header",
+	"Webhook Request Log",
+	"Integration Request",
+	"Google Settings",
+	"Dropbox Settings",
+	"S3 Backup Settings",
+	"Woocommerce Settings",
+	# indirect leakage: copies, diffs or exports of arbitrary documents
 	"Deleted Document",
 	"Version",
 	"DocShare",
 	"Prepared Report",
 	"Data Import",
 	"Data Export",
-	"Scheduled Job Log",
-	"Integration Request",
-	"Webhook Request Log",
-	# ERPNext / HRMS (only applied when installed)
+	# ERPNext / HRMS payroll and banking (only applied when installed)
 	"Salary Slip",
 	"Salary Structure Assignment",
 	"Salary Structure",

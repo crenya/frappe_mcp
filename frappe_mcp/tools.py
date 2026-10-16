@@ -56,7 +56,7 @@ def list_doctypes(args):
 	search, module = args.get("search"), args.get("module")
 	rows = frappe.get_all(
 		"DocType",
-		filters={"istable": 0},
+		filters={"istable": 0, "is_virtual": 0},
 		fields=["name", "module", "description", "is_submittable", "issingle"],
 		order_by="name asc",
 	)
@@ -265,7 +265,9 @@ def aggregate(args):
 
 
 def _report_allowed(report):
-	"""report: dict-like with name and ref_doctype. Returns error message or None."""
+	"""report: dict-like with name, ref_doctype and prepared_report. Returns error message or None."""
+	if report.prepared_report:
+		return _("This report runs in the background and can't be used from Claude")
 	if not report.ref_doctype or not frappe.db.exists("DocType", report.ref_doctype):
 		return _("Report {0} has no valid reference DocType").format(report.name)
 	if is_blocked(report.ref_doctype):
@@ -282,7 +284,7 @@ def list_reports(args):
 	rows = frappe.get_all(
 		"Report",
 		filters={"disabled": 0},
-		fields=["name", "report_type", "ref_doctype", "module", "is_standard"],
+		fields=["name", "report_type", "ref_doctype", "module", "is_standard", "prepared_report"],
 		order_by="name asc",
 	)
 	out, truncated = [], False
@@ -294,6 +296,7 @@ def list_reports(args):
 		if len(out) >= MAX_LISTED:
 			truncated = True
 			break
+		row.pop("prepared_report", None)
 		out.append(row)
 	return _jsonable({"reports": out, "truncated": truncated})
 
@@ -320,7 +323,10 @@ def run_report(args):
 	if not report_name:
 		raise ToolError(_("Report {0} not found").format(args["report_name"]))
 	report = frappe.db.get_value(
-		"Report", report_name, ["name", "ref_doctype", "report_type", "disabled"], as_dict=True
+		"Report",
+		report_name,
+		["name", "ref_doctype", "report_type", "disabled", "prepared_report"],
+		as_dict=True,
 	)
 	if report.disabled:
 		raise ToolError(_("Report {0} is disabled").format(report_name))
@@ -336,7 +342,16 @@ def run_report(args):
 	filters = _check_report_filters(args.get("filters"))
 	limit = clamp_limit(args.get("limit"))
 
-	result = run(report_name, filters=json.dumps(filters), ignore_prepared_report=True) or {}
+	# a Custom Report's saved filters replace the given ones unless are_default_filters is False
+	result = (
+		run(
+			report_name,
+			filters=json.dumps(filters),
+			ignore_prepared_report=True,
+			are_default_filters=args.get("filters") is None,
+		)
+		or {}
+	)
 	columns = [get_column_as_dict(c) for c in result.get("columns") or []]
 	column_names = [c.get("fieldname") for c in columns]
 	data = result.get("result") or []

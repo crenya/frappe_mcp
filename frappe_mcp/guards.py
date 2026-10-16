@@ -98,7 +98,7 @@ def canonical_name(doctype_of_record: str, name) -> str | None:
 
 
 def check_doctype(doctype, ptype: str = "read", allow_child: bool = False):
-	"""Ensure `doctype` exists, is not blocked, is not a child table and the user has `ptype`.
+	"""Ensure `doctype` exists, is not blocked or virtual, is not a child table and the user has `ptype`.
 
 	`doctype` must be the exact canonical name. Returns the DocType meta.
 	"""
@@ -109,6 +109,9 @@ def check_doctype(doctype, ptype: str = "read", allow_child: bool = False):
 		raise ToolError(_("DocType {0} is not available to Claude").format(doctype))
 
 	meta = frappe.get_meta(doctype)
+	# virtual DocTypes (RQ Job, Recorder, ...) are served by controller code, not the database
+	if meta.is_virtual:
+		raise ToolError(_("DocType {0} is not available to Claude").format(doctype))
 	if meta.istable and not allow_child:
 		parents = frappe.get_all(
 			"DocField",

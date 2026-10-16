@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -168,3 +170,14 @@ class TestGuards(FrappeTestCase):
 			with self.assertRaisesRegex(ToolError, "Unknown DocType", msg=repr(variant)):
 				check_doctype(variant)
 		self.assertEqual(check_doctype("ToDo").name, "ToDo")
+
+	def test_virtual_doctype_refused(self):
+		# RQ Job is virtual in v15; take it off the block list so only the virtual check applies
+		from frappe_mcp import guards
+
+		unblocked = [dt for dt in guards.blocked_doctypes() if dt != "RQ Job"]
+		self.assertTrue(frappe.get_meta("RQ Job").is_virtual)
+		with patch("frappe_mcp.guards.blocked_doctypes", return_value=unblocked):
+			self.assertFalse(is_blocked("RQ Job"))
+			with self.assertRaisesRegex(ToolError, "DocType RQ Job is not available to Claude"):
+				check_doctype("RQ Job")

@@ -7,9 +7,11 @@ savepoint / audit pattern as the document tools. The function that runs is exact
 was checked: it is resolved once and never looked up again by name.
 """
 
+import copy
 import inspect
 import json
 import re
+from collections.abc import Iterable
 
 import frappe
 from frappe import _
@@ -18,6 +20,7 @@ from frappe.model.document import Document
 
 from frappe_mcp.guards import (
 	ToolError,
+	_logged_messages,
 	canonical_name,
 	check_action_args,
 	check_doctype,
@@ -27,6 +30,7 @@ from frappe_mcp.guards import (
 	is_method_blocked,
 	resolve_method,
 	strip_secrets,
+	stripped_document,
 )
 from frappe_mcp.utils import jsonable, schema
 from frappe_mcp.write_tools import (
@@ -175,36 +179,54 @@ def _redacted(value):
 	return value
 
 
+def _refuse_blocked(doctype):
+	if is_blocked(doctype):
+		raise ToolError(_("DocType {0} is not available to Claude").format(doctype))
+
+
 def _doc_dict(doc):
-	if is_blocked(doc.doctype):
-		raise ToolError(_("DocType {0} is not available to Claude").format(doc.doctype))
-	meta = frappe.get_meta(doc.doctype)
-	check_document_references(meta, doc)
-	if isinstance(doc, Document):
-		doc.apply_fieldlevel_read_permissions()
-	data = doc.as_dict()
-	for key in [k for k in data if k.startswith("__")]:
-		data.pop(key)
-	return strip_secrets(doc.doctype, data)
+	_refuse_blocked(doc.doctype)
+	check_document_references(frappe.get_meta(doc.doctype), doc)
+	return stripped_document(doc)
 
 
-def _convert(value, depth=0):
-	"""Documents (also nested in lists / dicts) become stripped dicts; blocked DocTypes are refused."""
+def _convert(value, known=None, depth=0):
+	"""Documents (also nested in lists / dicts / iterators) become stripped dicts; blocked DocTypes
+	are refused. `known` caches which `doctype` values name a DocType during one conversion."""
+	if known is None:
+		known = {}
 	if depth > 20:
-		return value
+		raise ToolError(_("The action returned a value nested too deeply"))
 	if isinstance(value, BaseDocument):
 		return _doc_dict(value)
 	if isinstance(value, dict):
 		doctype = value.get("doctype")
-		if isinstance(doctype, str) and is_blocked(doctype):
-			raise ToolError(_("DocType {0} is not available to Claude").format(doctype))
-		out = {k: _convert(v, depth + 1) for k, v in value.items()}
-		if canonical_name("DocType", doctype):
-			out = strip_secrets(doctype, out)
+		if isinstance(doctype, str):
+			_refuse_blocked(doctype)
+		out = {k: _convert(v, known, depth + 1) for k, v in value.items()}
+		if isinstance(doctype, str):
+			if doctype not in known:
+				known[doctype] = bool(canonical_name("DocType", doctype))
+			if known[doctype]:
+				out = strip_secrets(doctype, out)
 		return out
-	if isinstance(value, list | tuple | set):
-		return [_convert(v, depth + 1) for v in value]
+	if isinstance(value, str | bytes | bytearray):
+		return value
+	if isinstance(value, Iterable):
+		# lists, tuples, sets, generators, dict views, ...: materialise so every item is converted
+		return [_convert(v, known, depth + 1) for v in value]
 	return value
+
+
+def _messages():
+	"""Success messages of the action (msgprint), HTML stripped and de-duplicated; then cleared."""
+	seen, out = set(), []
+	for message in _logged_messages():
+		if message not in seen:
+			seen.add(message)
+			out.append(message)
+	frappe.clear_messages()
+	return out
 
 
 def _call_module(method, args):
@@ -214,12 +236,15 @@ def _call_module(method, args):
 	return fn(**frappe.get_newargs(fn, args))
 
 
-def _call_document(doctype, name, doc_method, args):
+def _call_document(doctype, name, doc_method, args, audit_method):
 	meta = check_doctype(doctype, "read")
 	check_write_blocked(meta.name)
 	doc = _load(meta, name, "read")
+	cls = type(doc)
+	if isinstance(doc_method, str) and IDENTIFIER_RE.match(doc_method):
+		audit_method["value"] = f"{cls.__module__}.{cls.__name__}.{doc_method}"
 	refusal = ToolError(_("{0} is not an allowed action").format(repr(doc_method)))
-	fn = _doc_method(type(doc), doc_method)
+	fn = _doc_method(cls, doc_method)
 	if fn is None:
 		raise refusal
 	bound = getattr(doc, doc_method, None)
@@ -237,46 +262,43 @@ def _call_document(doctype, name, doc_method, args):
 	return doc, result
 
 
-def _save_new(doc, values):
-	"""Insert the unsaved document an action returned (e.g. a mapper), applying guarded `values`."""
+def _is_draft(docstatus):
+	return docstatus in (None, 0)
+
+
+def _save_new(doc, values, logged_args):
+	"""Insert the unsaved document an action returned (e.g. a mapper) as a draft.
+
+	The document is rebuilt from its plain data, as the UI round-trip does, so that flags the
+	mapper set (ERPNext sets ignore_permissions) cannot weaken the insert. Field guards apply to the
+	caller's `values` only; mapper-populated fields come from Frappe itself.
+	"""
 	if not isinstance(doc, Document) or not doc.is_new():
 		raise ToolError(_("save=true needs an action that returns a new, unsaved document"))
+	_refuse_blocked(doc.doctype)
+	if isinstance(values, dict) and canonical_name("DocType", doc.doctype):
+		logged_args["values"] = _redacted(strip_secrets(doc.doctype, copy.deepcopy(values)))
+	if not _is_draft(doc.docstatus) or not all(_is_draft(row.docstatus) for row in doc.get_all_children()):
+		raise ToolError(_("save=true only inserts drafts; the action returned a submitted document"))
 	meta = _check_doctype(doc.doctype, "create")
 	_not_single(meta)
-	# guards apply to the caller's values only; mapper-populated fields come from Frappe itself
-	_apply(doc, _clean_values(meta, values))
-	check_document_references(meta, doc)
-	doc.insert()
-	return doc
+	clean = _clean_values(meta, values)
+
+	new_doc = frappe.get_doc(json.loads(frappe.as_json(doc.as_dict())))
+	for target in (new_doc, *new_doc.get_all_children()):
+		target.flags = frappe._dict()
+	# an action may also have set the global flag; never insert with it
+	frappe.flags.ignore_permissions = False
+	_apply(new_doc, clean)
+	check_document_references(meta, new_doc)
+	new_doc.insert(ignore_permissions=False, ignore_links=False, ignore_mandatory=False)
+	return new_doc
 
 
 def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=None, save=False, values=None):
 	module_form = method is not None
 	document_form = doctype is not None or name is not None or doc_method is not None
-	action_method = method if module_form else doc_method
-
-	def work():
-		if module_form == document_form or (document_form and not (doctype and name and doc_method)):
-			raise ToolError(_("Pass either method, or doctype + name + doc_method"))
-		if values is not None and not save:
-			raise ToolError(_("values can only be given with save=true"))
-		clean_args = _clean_args(args)
-		if module_form:
-			source, result = None, _call_module(method, clean_args)
-		else:
-			source, result = _call_document(doctype, name, doc_method, clean_args)
-		comments = [(source, f"Ran {doc_method}")] if source is not None else []
-		if save:
-			created = _save_new(result, values)
-			comments.append((created, "Created"))
-			return None, comments, _result(created)
-		return None, comments, jsonable(_convert(result))
-
-	def summarize(result):
-		if save:
-			logged = {"name": result.get("name"), "docstatus": result.get("docstatus")}
-			return result.get("doctype"), result.get("name"), logged
-		return doctype, name, None
+	audit_method = {"value": method if module_form else doc_method}
 
 	call_args = {
 		"method": method,
@@ -287,12 +309,40 @@ def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=No
 		"save": save,
 		"values": _redacted(values),
 	}
+	logged_args = {k: v for k, v in call_args.items() if v not in (None, False)}
+
+	def work():
+		if module_form == document_form or (document_form and not (doctype and name and doc_method)):
+			raise ToolError(_("Pass either method, or doctype + name + doc_method"))
+		if values is not None and not save:
+			raise ToolError(_("values can only be given with save=true"))
+		clean_args = _clean_args(args)
+		if module_form:
+			source, result = None, _call_module(method, clean_args)
+		else:
+			source, result = _call_document(doctype, name, doc_method, clean_args, audit_method)
+		comments = [(source, f"Ran {doc_method}")] if source is not None else []
+		if save:
+			created = _save_new(result, values, logged_args)
+			comments.append((created, "Created"))
+			converted = _result(created)
+		else:
+			converted = jsonable(_convert(result))
+		return None, comments, {"result": converted, "messages": _messages()}
+
+	def summarize(output):
+		if save:
+			created = output["result"]
+			logged = {"name": created.get("name"), "docstatus": created.get("docstatus")}
+			return created.get("doctype"), created.get("name"), logged
+		return doctype, name, None
+
 	return _run(
 		"run_action",
 		call_args,
 		work,
-		method=action_method,
-		logged_args={k: v for k, v in call_args.items() if v not in (None, False)},
+		method=lambda: audit_method["value"],
+		logged_args=logged_args,
 		summarize=summarize,
 	)
 
@@ -320,6 +370,7 @@ ACTION_TOOLS = {
 			"Run a whitelisted Frappe function as you, like pressing a button in the UI. Either "
 			"method (dotted path, e.g. 'erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice') "
 			"or doctype + name + doc_method (a whitelisted method of that document), plus args. "
+			"Returns {result, messages}: the function's result and the messages it showed. "
 			"Mapper actions (make_sales_invoice, get_payment_entry, ...) return a new unsaved document: "
 			"pass save=true (optionally with values to change fields first) to insert it as a draft; "
 			"create_document refuses the mapper-only fields, so save it here."

@@ -27,6 +27,7 @@ from frappe_mcp.guards import (
 	parse_order_by,
 	readable_permlevels,
 	strip_secrets,
+	stripped_document,
 	to_tool_error,
 	validate_fields,
 	validate_filters,
@@ -195,11 +196,7 @@ def get_document(*, doctype, name):
 	if not doc.has_permission("read"):
 		raise ToolError(_("No permission to read {0} {1}").format(doctype, name))
 	check_document_references(meta, doc)
-	doc.apply_fieldlevel_read_permissions()
-	data = doc.as_dict()
-	for key in [k for k in data if k.startswith("__")]:
-		data.pop(key)
-	return jsonable(strip_secrets(doctype, data))
+	return jsonable(stripped_document(doc))
 
 
 def count_documents(*, doctype, filters=None):

@@ -25,6 +25,7 @@ from frappe_mcp.guards import (
 	check_write_blocked,
 	is_blocked,
 	strip_secrets,
+	stripped_document,
 	to_tool_error,
 )
 from frappe_mcp.utils import jsonable, schema
@@ -255,11 +256,7 @@ def _result(doc):
 		"docstatus": int(doc.docstatus or 0),
 		"modified": doc.modified,
 	}
-	doc.apply_fieldlevel_read_permissions()
-	full = doc.as_dict()
-	for key in [k for k in full if k.startswith("__")]:
-		full.pop(key)
-	data["doc"] = strip_secrets(doc.doctype, full)
+	data["doc"] = stripped_document(doc)
 	return jsonable(data)
 
 
@@ -280,10 +277,15 @@ def _summary(doctype, result):
 	return doctype, result.get("name"), {"name": result.get("name"), "docstatus": result.get("docstatus")}
 
 
+def _value(value):
+	return value() if callable(value) else value
+
+
 def _run(tool, args, work, *, method=None, logged_args=None, summarize=None):
 	"""Run `work()` -> (doc, action, result) under a savepoint, with audit log and timeline comment.
 
-	`action` may also be a list of (doc, action) pairs to comment on several documents. `summarize`
+	`action` may also be a list of (doc, action) pairs to comment on several documents. `method`
+	(logged as the action method) may be a callable, evaluated when the log row is written. `summarize`
 	(result) -> (doctype, name, logged result) overrides what the success log row records.
 	"""
 	doctype, name = args.get("doctype"), args.get("name")
@@ -302,14 +304,14 @@ def _run(tool, args, work, *, method=None, logged_args=None, summarize=None):
 			frappe.db.rollback()
 		_discard_callbacks(callbacks)
 		error = to_tool_error(e, tool)
-		audit.log_write(tool, doctype, name, method, logged_args, None, "Error", error=str(error))
+		audit.log_write(tool, doctype, name, _value(method), logged_args, None, "Error", error=str(error))
 		raise error from None
 	comments = action if isinstance(action, list) else [(doc, action)]
 	for target, text in comments:
 		if target is not None and text:
 			audit.comment(target, text)
 	ref_doctype, ref_name, logged = (summarize or (lambda r: _summary(doctype, r)))(result)
-	audit.log_write(tool, ref_doctype, ref_name, method, logged_args, logged, "Success")
+	audit.log_write(tool, ref_doctype, ref_name, _value(method), logged_args, logged, "Success")
 	return result
 
 
@@ -416,11 +418,7 @@ def get_new_document_defaults(*, doctype):
 	meta = check_doctype(doctype, "create")
 	_not_single(meta)
 	doc = frappe.new_doc(meta.name)
-	doc.apply_fieldlevel_read_permissions()
-	data = doc.as_dict()
-	for key in [k for k in data if k.startswith("__")]:
-		data.pop(key)
-	return jsonable(strip_secrets(meta.name, data))
+	return jsonable(stripped_document(doc))
 
 
 # ---------------------------------------------------------------- registry

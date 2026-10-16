@@ -442,14 +442,32 @@ ACTION_METHOD_KEYS = {"method", "query", "cmd"}
 
 def check_action_args(args: dict) -> None:
 	"""Refuse a run_action call whose top-level doctype-like argument names a blocked DocType, or
-	whose method-like argument names a blocked method (dispatchers would call it on our behalf)."""
+	whose method-like argument is a dotted path that is not an allowed action.
+
+	Dispatchers (make_mapped_doc, map_docs, search_link's query, ...) call that path on our behalf,
+	after Frappe's override_whitelisted_methods hook, so the overridden path gets the full
+	resolve_method check (whitelist, blocklist, alias). Values without a dot cannot name a function.
+	"""
 	if not isinstance(args, dict):
 		return
 	for key, value in args.items():
 		if key in ACTION_DOCTYPE_KEYS and isinstance(value, str) and is_blocked(value):
 			raise ToolError(_("DocType {0} is not available to Claude").format(value))
-		if key in ACTION_METHOD_KEYS and isinstance(value, str) and is_method_blocked(value.strip()):
-			raise ToolError(_("{0} is not an allowed action").format(repr(value)))
+		if key in ACTION_METHOD_KEYS and isinstance(value, str) and "." in value:
+			if is_method_blocked(value):
+				raise ToolError(_("{0} is not an allowed action").format(repr(value)))
+			resolve_method(frappe.override_whitelisted_method(value))
+
+
+def stripped_document(doc) -> dict:
+	"""The document as a dict the user may read: field-level read permissions applied, internal
+	`__` keys and Password fields (and blocked child tables) removed."""
+	if hasattr(doc, "apply_fieldlevel_read_permissions"):
+		doc.apply_fieldlevel_read_permissions()
+	data = doc.as_dict()
+	for key in [k for k in data if k.startswith("__")]:
+		data.pop(key)
+	return strip_secrets(doc.doctype, data)
 
 
 # Frappe exceptions whose message is meant for the user (bad input, missing permission, stale doc)

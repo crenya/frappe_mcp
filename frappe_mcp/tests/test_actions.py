@@ -6,41 +6,11 @@ from frappe_mcp.settings import DEFAULT_BLOCKED_METHODS
 from frappe_mcp.tools import TOOLS, call_tool
 
 EMAIL_GROUP_MODULE = "frappe.email.doctype.email_group.email_group"
-THIS_MODULE = "frappe_mcp.tests.test_actions"
+FIXTURES = "frappe_mcp.tests.fixtures_actions"
 
 
 def _call(_tool, **args):
 	return call_tool(_tool, args)
-
-
-# ---- whitelisted fixtures for run_action (reachable only while frappe_mcp.* is unblocked in tests)
-
-
-@frappe.whitelist()
-def make_todo(description, priority=None):
-	"""Return an unsaved ToDo, like an ERPNext mapper (make_sales_invoice) does."""
-	doc = frappe.new_doc("ToDo")
-	doc.description = description
-	if priority:
-		doc.priority = priority
-	return doc
-
-
-@frappe.whitelist()
-def make_blocked_doc():
-	"""Return a document of a blocked DocType."""
-	return frappe.new_doc("User")
-
-
-@frappe.whitelist()
-def echo(value=None):
-	return {"value": value}
-
-
-@frappe.whitelist()
-def fail_after_insert(description):
-	frappe.get_doc({"doctype": "ToDo", "description": description}).insert()
-	frappe.throw("Action failed on purpose")
 
 
 class TestActions(FrappeTestCase):
@@ -144,7 +114,8 @@ class TestActions(FrappeTestCase):
 		res = _call(
 			"run_action", method="frappe.desk.search.search_link", args={"doctype": "ToDo", "txt": ""}
 		)
-		self.assertIsInstance(res, list)
+		self.assertEqual(set(res), {"result", "messages"})
+		self.assertIsInstance(res["result"], list)
 
 	def test_run_action_blocked_method_refused(self):
 		for method in ("frappe.client.get_count", "frappe.client.insert", "frappe.utils.now"):
@@ -205,8 +176,8 @@ class TestActions(FrappeTestCase):
 			_call("run_action", doctype="Email Group", doc_method="preview_welcome_url")
 
 	def test_run_action_audit_logged(self):
-		_call("run_action", method=f"{THIS_MODULE}.echo", args={"value": "hello"})
-		log = self._logs(action_method=f"{THIS_MODULE}.echo")[0]
+		_call("run_action", method=f"{FIXTURES}.echo", args={"value": "hello"})
+		log = self._logs(action_method=f"{FIXTURES}.echo")[0]
 		self.assertEqual(log.status, "Success")
 
 		with self.assertRaises(ToolError):
@@ -216,10 +187,10 @@ class TestActions(FrappeTestCase):
 		self.assertIn("not an allowed action", log.error)
 
 	def test_run_action_secret_args_not_logged(self):
-		_call("run_action", method=f"{THIS_MODULE}.echo", args={"value": "x", "password": "hunter2"})
+		_call("run_action", method=f"{FIXTURES}.echo", args={"value": "x", "password": "hunter2"})
 		row = frappe.get_all(
 			"MCP Request Log",
-			filters={"tool": "run_action", "action_method": f"{THIS_MODULE}.echo"},
+			filters={"tool": "run_action", "action_method": f"{FIXTURES}.echo"},
 			fields=["arguments"],
 			order_by="creation desc",
 			limit=1,
@@ -229,18 +200,20 @@ class TestActions(FrappeTestCase):
 	def test_run_action_failure_rolled_back(self):
 		description = "_mcp action rollback"
 		with self.assertRaisesRegex(ToolError, "Action failed on purpose"):
-			_call("run_action", method=f"{THIS_MODULE}.fail_after_insert", args={"description": description})
+			_call("run_action", method=f"{FIXTURES}.fail_after_insert", args={"description": description})
 		self.assertFalse(frappe.db.exists("ToDo", {"description": description}))
-		self.assertEqual(self._logs(action_method=f"{THIS_MODULE}.fail_after_insert")[0].status, "Error")
+		self.assertEqual(self._logs(action_method=f"{FIXTURES}.fail_after_insert")[0].status, "Error")
 
 	def test_run_action_ignore_permissions_arg_dropped(self):
-		res = _call("run_action", method=f"{THIS_MODULE}.echo", args={"value": 1, "ignore_permissions": 1})
-		self.assertEqual(res, {"value": 1})
+		res = _call("run_action", method=f"{FIXTURES}.echo", args={"value": 1, "ignore_permissions": 1})
+		self.assertEqual(res["result"], {"value": 1})
 
 	# ------------------------------------------------------------ mapper results
 
 	def test_mapper_result_returned_unsaved(self):
-		res = _call("run_action", method=f"{THIS_MODULE}.make_todo", args={"description": "_mcp mapped"})
+		res = _call("run_action", method=f"{FIXTURES}.make_todo", args={"description": "_mcp mapped"})[
+			"result"
+		]
 		self.assertEqual(res["doctype"], "ToDo")
 		self.assertEqual(res["description"], "_mcp mapped")
 		self.assertFalse([k for k in res if k.startswith("__")])
@@ -249,11 +222,11 @@ class TestActions(FrappeTestCase):
 	def test_mapper_result_saved(self):
 		res = _call(
 			"run_action",
-			method=f"{THIS_MODULE}.make_todo",
+			method=f"{FIXTURES}.make_todo",
 			args={"description": "_mcp mapped saved"},
 			save=True,
 			values={"priority": "High"},
-		)
+		)["result"]
 		self.assertEqual(set(res), {"doctype", "name", "docstatus", "modified", "doc"})
 		self.assertEqual(res["doctype"], "ToDo")
 		self.assertEqual(res["docstatus"], 0)
@@ -269,7 +242,7 @@ class TestActions(FrappeTestCase):
 				},
 			)
 		)
-		log = self._logs(action_method=f"{THIS_MODULE}.make_todo", reference_name=res["name"])
+		log = self._logs(action_method=f"{FIXTURES}.make_todo", reference_name=res["name"])
 		self.assertEqual(log[0].status, "Success")
 		self.assertEqual(log[0].reference_doctype, "ToDo")
 
@@ -278,7 +251,7 @@ class TestActions(FrappeTestCase):
 			with self.assertRaises(ToolError, msg=values):
 				_call(
 					"run_action",
-					method=f"{THIS_MODULE}.make_todo",
+					method=f"{FIXTURES}.make_todo",
 					args={"description": "_mcp mapped guarded"},
 					save=True,
 					values=values,
@@ -293,7 +266,7 @@ class TestActions(FrappeTestCase):
 		with self.assertRaisesRegex(ToolError, "cannot be changed"):
 			_call(
 				"run_action",
-				method=f"{THIS_MODULE}.make_todo",
+				method=f"{FIXTURES}.make_todo",
 				args={"description": "_mcp mapped wb"},
 				save=True,
 			)
@@ -302,18 +275,18 @@ class TestActions(FrappeTestCase):
 		with self.assertRaisesRegex(ToolError, "save"):
 			_call(
 				"run_action",
-				method=f"{THIS_MODULE}.make_todo",
+				method=f"{FIXTURES}.make_todo",
 				args={"description": "x"},
 				values={"priority": "High"},
 			)
 
 	def test_save_needs_new_document(self):
 		with self.assertRaisesRegex(ToolError, "new"):
-			_call("run_action", method=f"{THIS_MODULE}.echo", args={"value": 1}, save=True)
+			_call("run_action", method=f"{FIXTURES}.echo", args={"value": 1}, save=True)
 
 	def test_result_of_blocked_doctype_refused(self):
 		with self.assertRaisesRegex(ToolError, "not available"):
-			_call("run_action", method=f"{THIS_MODULE}.make_blocked_doc")
+			_call("run_action", method=f"{FIXTURES}.make_blocked_doc")
 
 	# ------------------------------------------------------------ run_action: document form
 
@@ -325,7 +298,7 @@ class TestActions(FrappeTestCase):
 			name=group.name,
 			doc_method="preview_welcome_url",
 			args={"email": "a@example.com", "unknown": 1},
-		)
+		)["result"]
 		self.assertIn("https://example.com/welcome", res)
 		self.assertIn("email=a%40example.com", res)
 		self.assertTrue(
@@ -338,7 +311,9 @@ class TestActions(FrappeTestCase):
 				},
 			)
 		)
-		log = self._logs(action_method="preview_welcome_url", reference_name=group.name)[0]
+		log = self._logs(
+			action_method=f"{EMAIL_GROUP_MODULE}.EmailGroup.preview_welcome_url", reference_name=group.name
+		)[0]
 		self.assertEqual((log.status, log.reference_doctype), ("Success", "Email Group"))
 
 	def test_run_action_document_method_not_whitelisted_refused(self):
@@ -390,6 +365,258 @@ class TestActions(FrappeTestCase):
 		frappe.set_user(email)
 		with self.assertRaisesRegex(ToolError, "[Pp]ermission"):
 			_call("run_action", doctype="Email Group", name=group.name, doc_method="preview_welcome_url")
+
+	# ------------------------------------------------------------ fix round 1
+
+	def test_run_action_returns_messages(self):
+		res = _call("run_action", method=f"{FIXTURES}.echo", args={"value": 1, "message": "Done & dusted"})
+		self.assertEqual(res, {"result": {"value": 1}, "messages": ["Done & dusted"]})
+		self.assertFalse(frappe.local.message_log)
+
+	def test_generator_result_converted(self):
+		res = _call("run_action", method=f"{FIXTURES}.todo_generator", args={"description": "_mcp gen"})
+		self.assertEqual(res["result"][0]["description"], "_mcp gen")
+		self.assertFalse([k for k in res["result"][0] if k.startswith("__")])
+
+	def test_dispatcher_alias_of_blocked_method_refused(self):
+		alias = f"{FIXTURES}.get_count"  # is frappe.client.get_count
+		cases = (
+			("frappe.model.mapper.make_mapped_doc", {"method": alias, "source_name": "x"}),
+			("frappe.desk.search.search_link", {"doctype": "ToDo", "txt": "", "query": alias}),
+		)
+		for method, args in cases:
+			with self.assertRaisesRegex(ToolError, "not an allowed action", msg=method):
+				_call("run_action", method=method, args=args)
+
+	def test_dispatcher_legitimate_mapper_passes(self):
+		res = _call(
+			"run_action",
+			method="frappe.model.mapper.make_mapped_doc",
+			args={"method": f"{FIXTURES}.make_mapped", "source_name": "SRC-1"},
+		)
+		self.assertEqual(res["result"]["doctype"], "ToDo")
+		self.assertEqual(res["result"]["description"], "_mcp mapped from SRC-1")
+
+	def test_default_settings_refuse_frappe_mcp_methods(self):
+		self._settings(blocked_methods="\n".join(DEFAULT_BLOCKED_METHODS))
+		for method in ("frappe_mcp.api.mcp", f"{FIXTURES}.echo"):
+			with self.assertRaisesRegex(ToolError, "not an allowed action", msg=method):
+				_call("run_action", method=method)
+
+	def test_fixtures_refuse_outside_tests(self):
+		from frappe_mcp.tests import fixtures_actions
+
+		frappe.flags.in_test = False
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				fixtures_actions.echo(1)
+		finally:
+			frappe.flags.in_test = True
+
+
+ACTION_ROLE = "_MCP Action Creator"
+ACTION_USER = "mcp_action_creator@example.com"
+SECRET_CATEGORY = "Action Secret Category"
+OPEN_CATEGORY = "Action Open Category"
+CHILD_DT = "MCP Action Item"
+
+
+def _drop_save_doctypes():
+	from frappe_mcp.tests.fixtures_actions import CATEGORY_DT, PARENT_DT
+
+	for dt in (PARENT_DT, CHILD_DT, CATEGORY_DT):
+		if frappe.db.exists("DocType", dt):
+			frappe.delete_doc("DocType", dt, force=True)
+		frappe.db.sql_ddl(f"drop table if exists `tab{dt}`")
+
+
+class TestActionSave(FrappeTestCase):
+	"""R1 save path: mapper flags must not weaken the insert; drafts only."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from frappe_mcp.tests.fixtures_actions import CATEGORY_DT, PARENT_DT
+
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("Role", ACTION_ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": ACTION_ROLE, "desk_access": 1}).insert()
+		_drop_save_doctypes()
+		perms = {"write": 1, "create": 1, "delete": 1}
+		frappe.get_doc(
+			{
+				"doctype": "DocType",
+				"name": CATEGORY_DT,
+				"module": "Frappe Mcp",
+				"custom": 1,
+				"autoname": "field:category_name",
+				"fields": [{"fieldname": "category_name", "label": "Name", "fieldtype": "Data", "unique": 1}],
+				"permissions": [
+					{"role": "System Manager", "read": 1, **perms},
+					{"role": ACTION_ROLE, "read": 1, "write": 0, "create": 0, "delete": 0},
+				],
+			}
+		).insert()
+		frappe.get_doc(
+			{
+				"doctype": "DocType",
+				"name": CHILD_DT,
+				"module": "Frappe Mcp",
+				"custom": 1,
+				"istable": 1,
+				"fields": [{"fieldname": "row_value", "label": "Row Value", "fieldtype": "Data"}],
+			}
+		).insert()
+		frappe.get_doc(
+			{
+				"doctype": "DocType",
+				"name": PARENT_DT,
+				"module": "Frappe Mcp",
+				"custom": 1,
+				"is_submittable": 1,
+				"autoname": "hash",
+				"fields": [
+					{"fieldname": "subject", "label": "Subject", "fieldtype": "Data", "reqd": 1},
+					{
+						"fieldname": "category",
+						"label": "Category",
+						"fieldtype": "Link",
+						"options": CATEGORY_DT,
+					},
+					{"fieldname": "items", "label": "Items", "fieldtype": "Table", "options": CHILD_DT},
+					{"fieldname": "secret", "label": "Secret", "fieldtype": "Password"},
+				],
+				"permissions": [
+					{"role": "System Manager", "read": 1, **perms, "submit": 1, "cancel": 1},
+					{"role": ACTION_ROLE, "read": 1, **perms},
+				],
+			}
+		).insert()
+		if not frappe.db.exists("User", ACTION_USER):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": ACTION_USER,
+					"first_name": "MCP Action",
+					"send_welcome_email": 0,
+					"user_type": "System User",
+				}
+			).insert()
+		frappe.get_doc("User", ACTION_USER).add_roles(ACTION_ROLE)
+		for category in (SECRET_CATEGORY, OPEN_CATEGORY):
+			frappe.get_doc({"doctype": CATEGORY_DT, "category_name": category}).insert(
+				ignore_if_duplicate=True
+			)
+		frappe.db.delete("User Permission", {"user": ACTION_USER})
+		frappe.get_doc(
+			{
+				"doctype": "User Permission",
+				"user": ACTION_USER,
+				"allow": CATEGORY_DT,
+				"for_value": OPEN_CATEGORY,
+			}
+		).insert()
+		cls.secret_doc = frappe.get_doc(
+			{"doctype": PARENT_DT, "subject": "secret", "category": SECRET_CATEGORY}
+		)
+		cls.secret_doc.insert()
+		frappe.clear_cache(user=ACTION_USER)
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		frappe.db.delete("User Permission", {"user": ACTION_USER})
+		_drop_save_doctypes()
+		frappe.clear_cache(user=ACTION_USER)
+		frappe.db.commit()
+		super().tearDownClass()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		settings = frappe.get_doc("MCP Settings")
+		orig = (settings.allow_write, settings.blocked_methods)
+		self.addCleanup(self._settings, allow_write=orig[0], blocked_methods=orig[1])
+		methods = [m for m in DEFAULT_BLOCKED_METHODS if m != "frappe_mcp.*"]
+		self._settings(allow_write=1, blocked_methods="\n".join(methods))
+
+	def _settings(self, **values):
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("MCP Settings")
+		doc.update(values)
+		doc.save()
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+
+	def _save(self, **args):
+		return _call("run_action", method=f"{FIXTURES}.make_flagged_parent", args=args, save=True)
+
+	def _count(self, **filters):
+		from frappe_mcp.tests.fixtures_actions import PARENT_DT
+
+		return frappe.db.count(PARENT_DT, filters)
+
+	def test_mapper_ignore_permissions_flag_not_honoured(self):
+		frappe.set_user(ACTION_USER)
+		# the user may create with the permitted value...
+		res = self._save(category=OPEN_CATEGORY, subject="_mcp open")["result"]
+		self.assertEqual(res["docstatus"], 0)
+		# ...but the mapper's ignore_permissions flag must not let a restricted value through
+		with self.assertRaisesRegex(ToolError, "[Pp]ermission"):
+			self._save(category=SECRET_CATEGORY, subject="_mcp flagged")
+		frappe.set_user("Administrator")
+		self.assertEqual(self._count(subject="_mcp flagged"), 0)
+
+	def test_mapper_ignore_mandatory_and_links_flags_not_honoured(self):
+		with self.assertRaisesRegex(ToolError, "[Ss]ubject"):
+			self._save(subject=None)
+		with self.assertRaisesRegex(ToolError, "[Cc]ould not find|[Ll]ink"):
+			self._save(category="No Such Category", subject="_mcp bad link")
+		self.assertEqual(self._count(subject="_mcp bad link"), 0)
+
+	def test_save_refuses_non_draft(self):
+		with self.assertRaisesRegex(ToolError, "draft"):
+			self._save(subject="_mcp submitted", docstatus=1)
+		with self.assertRaisesRegex(ToolError, "draft"):
+			self._save(subject="_mcp child submitted", child_docstatus=1)
+		self.assertEqual(self._count(subject=["like", "_mcp%submitted"]), 0)
+
+	def test_save_logs_values_without_password(self):
+		with self.assertRaisesRegex(ToolError, "not available"):
+			_call(
+				"run_action",
+				method=f"{FIXTURES}.make_flagged_parent",
+				args={"subject": "_mcp pw"},
+				save=True,
+				values={"secret": "hunter2"},
+			)
+		rows = frappe.get_all(
+			"MCP Request Log",
+			filters={"tool": "run_action", "action_method": f"{FIXTURES}.make_flagged_parent"},
+			fields=["arguments"],
+			order_by="creation desc",
+			limit=1,
+		)
+		self.assertNotIn("hunter2", rows[0].arguments)
+
+	def test_document_form_read_refused_by_user_permission(self):
+		frappe.set_user(ACTION_USER)
+		with self.assertRaisesRegex(ToolError, "[Pp]ermission"):
+			_call(
+				"run_action",
+				doctype=self.secret_doc.doctype,
+				name=self.secret_doc.name,
+				doc_method="anything",
+			)
+		log = frappe.get_all(
+			"MCP Request Log",
+			filters={"tool": "run_action", "reference_name": self.secret_doc.name},
+			fields=["status"],
+			order_by="creation desc",
+			limit=1,
+		)
+		self.assertEqual(log[0].status, "Error")
 
 
 class TestGetDocumentReferences(FrappeTestCase):

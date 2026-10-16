@@ -119,8 +119,10 @@ def check_doctype(doctype, ptype: str = "read", allow_child: bool = False):
 			pluck="parent",
 			limit=5,
 		)
-		hint = _(" Query its parent instead: {0}").format(", ".join(parents)) if parents else ""
-		raise ToolError(_("DocType {0} is a child table.").format(doctype) + hint)
+		message = _("DocType {0} is a child table.").format(doctype)
+		if parents:
+			message += " " + _("Query its parent instead: {0}").format(", ".join(parents))
+		raise ToolError(message)
 
 	if not frappe.has_permission(doctype, ptype):
 		raise ToolError(_("No permission to {0} {1}").format(ptype, doctype))

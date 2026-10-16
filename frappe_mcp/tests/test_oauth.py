@@ -17,6 +17,8 @@ from werkzeug.wrappers import Request
 from frappe_mcp import oauth
 from frappe_mcp.settings import DEFAULT_REDIRECT_URIS
 
+REGISTER_CMD = "frappe_mcp.oauth.register"
+
 MCP_PATH = "/api/method/frappe_mcp.api.mcp"
 CALLBACK = DEFAULT_REDIRECT_URIS[0]
 E2E_USER = "mcp_oauth_user@example.com"
@@ -142,16 +144,45 @@ class TestAfterRequestHook(FrappeTestCase):
 		oauth.after_request(None, self._request(MCP_PATH))
 
 
+def _random_ip():
+	return f"198.51.{secrets.randbelow(256)}.{secrets.randbelow(254) + 1}"
+
+
+def _rate_key(ip, cmd=REGISTER_CMD):
+	return frappe.cache.make_key(f"rl:{cmd}:{ip}")
+
+
 class TestDynamicClientRegistration(FrappeTestCase):
 	def setUp(self):
 		self._orig_request = getattr(frappe.local, "request", None)
-		frappe.set_user("Guest")
+		self._orig_form_dict = frappe.local.form_dict
+		self._orig_ip = getattr(frappe.local, "request_ip", None)
+		self._ips = []
+
+		frappe.set_user("Administrator")
+		settings = frappe.get_single("MCP Settings")
+		settings.enabled = 1
+		settings.allowed_redirect_uris = "\n".join(DEFAULT_REDIRECT_URIS)
+		settings.save(ignore_permissions=True)  # rolled back in tearDown
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		frappe.set_user("Guest")  # resets form_dict: set the request identity afterwards
+		self._use_ip(_random_ip())
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		frappe.local.request = self._orig_request
+		frappe.local.form_dict = self._orig_form_dict
+		frappe.local.request_ip = self._orig_ip
+		for ip in self._ips:
+			frappe.cache.delete(_rate_key(ip), _rate_key(ip, cmd=None))
 		frappe.db.rollback()
 		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+
+	def _use_ip(self, ip):
+		# what Frappe's request pipeline sets before a whitelisted method runs (rate_limit keys on these)
+		self._ips.append(ip)
+		frappe.local.request_ip = ip
+		frappe.local.form_dict = frappe._dict(cmd=REGISTER_CMD)
 
 	def test_register_creates_client(self):
 		res = _register(
@@ -205,6 +236,7 @@ class TestDynamicClientRegistration(FrappeTestCase):
 		res = _register({"redirect_uris": [CALLBACK, "https://evil.example.com/callback"]})
 		self.assertEqual(res.status_code, 400)
 		self.assertEqual(_json(res)["error"], "invalid_redirect_uri")
+		self.assertNotIn("evil.example.com", res.get_data(as_text=True))
 		self.assertEqual(frappe.db.count("OAuth Client"), before)
 
 	def test_missing_or_bad_redirect_400(self):
@@ -229,13 +261,49 @@ class TestDynamicClientRegistration(FrappeTestCase):
 		frappe.db.set_single_value("MCP Settings", "enabled", 0)
 		frappe.clear_document_cache("MCP Settings", "MCP Settings")
 		frappe.set_user("Guest")
+		self._use_ip(self._ips[0])
 		res = _register({"redirect_uris": [CALLBACK]})
 		self.assertEqual(res.status_code, 403)
 
-	def test_rate_limit_429(self):
+	def test_global_cap_429(self):
 		with patch.object(oauth, "MAX_CLIENTS_PER_DAY", 0):
 			res = _register({"redirect_uris": [CALLBACK]})
 		self.assertEqual(res.status_code, 429)
+
+	def test_per_ip_rate_limit(self):
+		self.assertEqual(oauth.REGISTER_LIMIT_PER_IP, 10)
+		with patch.object(oauth, "MAX_CLIENTS_PER_DAY", 10_000):
+			for i in range(10):
+				self.assertEqual(_register({"redirect_uris": [CALLBACK]}).status_code, 201, i)
+			# 11th from the same IP inside the window: Frappe's RateLimitExceededError (HTTP 429)
+			with self.assertRaises(frappe.RateLimitExceededError):
+				_register({"redirect_uris": [CALLBACK]})
+			self.assertEqual(frappe.RateLimitExceededError.http_status_code, 429)
+			# rejected requests count too, and a different IP is unaffected
+			self._use_ip(_random_ip())
+			self.assertEqual(_register({"redirect_uris": [CALLBACK]}).status_code, 201)
+		ttl = frappe.cache.ttl(_rate_key(self._ips[0]))
+		self.assertTrue(0 < ttl <= oauth.REGISTER_WINDOW_SECONDS, ttl)
+
+	def test_client_name_sanitised(self):
+		cases = {
+			'<script>alert("x")</script> Claude\x00\x07\u200b': "scriptalert(x)/script Claude",
+			"  Claude\n\tDesktop  ": "Claude Desktop",
+			'<>"\x01': "Claude",
+			123: "Claude",
+			"x" * 300: "x" * 100,
+		}
+		for given, expected in cases.items():
+			self.assertEqual(oauth.sanitize_client_name(given), expected, repr(given))
+
+		res = _register({"redirect_uris": [CALLBACK], "client_name": '<b>"Evil"</b>\x1b[31m'})
+		self.assertEqual(res.status_code, 201)
+		body = _json(res)
+		self.assertEqual(body["client_name"], "bEvil/b[31m")
+		frappe.set_user("Administrator")
+		self.assertEqual(
+			frappe.db.get_value("OAuth Client", body["client_id"], "app_name"), "bEvil/b[31m (MCP)"
+		)
 
 
 class TestOAuthEndToEnd(FrappeTestCase):
@@ -249,10 +317,17 @@ class TestOAuthEndToEnd(FrappeTestCase):
 		super().setUpClass()
 		frappe.set_user("Administrator")
 		settings = frappe.get_single("MCP Settings")
-		cls._orig_settings = (settings.enabled, [r.role for r in settings.allowed_roles])
+		cls._orig_settings = (
+			settings.enabled,
+			[r.role for r in settings.allowed_roles],
+			settings.allowed_redirect_uris,
+		)
 		settings.enabled = 1
 		settings.set("allowed_roles", [])
+		settings.allowed_redirect_uris = "\n".join(DEFAULT_REDIRECT_URIS)
 		settings.save(ignore_permissions=True)
+		cls._orig_consent = frappe.db.get_single_value("OAuth Provider Settings", "skip_authorization")
+		frappe.db.set_single_value("OAuth Provider Settings", "skip_authorization", "Force")
 
 		if not frappe.db.exists("Role", E2E_ROLE):
 			frappe.get_doc({"doctype": "Role", "role_name": E2E_ROLE, "desk_access": 1}).insert()
@@ -284,10 +359,15 @@ class TestOAuthEndToEnd(FrappeTestCase):
 		settings = frappe.get_single("MCP Settings")
 		settings.enabled = cls._orig_settings[0]
 		settings.set("allowed_roles", [{"role": r} for r in cls._orig_settings[1]])
+		settings.allowed_redirect_uris = cls._orig_settings[2]
 		settings.save(ignore_permissions=True)
+		frappe.db.set_single_value("OAuth Provider Settings", "skip_authorization", cls._orig_consent)
+		frappe.cache.delete(_rate_key(cls._ip))
 		frappe.db.commit()
 		frappe.clear_document_cache("MCP Settings", "MCP Settings")
 		super().tearDownClass()
+
+	_ip = _random_ip()
 
 	def setUp(self):
 		self.api = Client(application, use_cookies=False)
@@ -343,6 +423,7 @@ class TestOAuthEndToEnd(FrappeTestCase):
 			self.api,
 			"post",
 			registration_path,
+			environ_overrides={"REMOTE_ADDR": self._ip},
 			json={
 				"client_name": "Claude",
 				"redirect_uris": [CALLBACK],
@@ -374,10 +455,10 @@ class TestOAuthEndToEnd(FrappeTestCase):
 			"resource": get_url(MCP_PATH),
 		}
 		res = self._call(self.browser, "get", authorize_path, query_string=params)
-		if res.status_code == 200:
-			self.assertIn("frappe.integrations.oauth2.approve", res.get_data(as_text=True))
-		else:  # OAuth Provider Settings "Auto" skip with existing active tokens
-			self.assertIn(res.status_code, (301, 302, 303), res.get_data(as_text=True)[:2000])
+		self.assertEqual(res.status_code, 200, res.get_data(as_text=True)[:2000])
+		consent = res.get_data(as_text=True)
+		self.assertIn("frappe.integrations.oauth2.approve", consent)
+		self.assertIn("Claude (MCP)", consent)
 
 		# 6. the user clicks Allow -> redirect to claude.ai with the code
 		res = self._call(

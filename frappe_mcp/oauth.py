@@ -14,10 +14,12 @@ Authorization, consent, token issuing (with PKCE) and revocation are Frappe's ow
 import json
 import re
 import time
+import unicodedata
 
 import frappe
 from frappe import _
 from frappe.oauth import get_url_delimiter
+from frappe.rate_limiter import rate_limit
 from frappe.utils import add_days, get_url, now_datetime
 from werkzeug.wrappers import Response
 
@@ -38,7 +40,9 @@ DEFAULT_TOKEN_ENDPOINT_AUTH_METHOD = "client_secret_post"
 CLIENT_NAME_SUFFIX = " (MCP)"
 DEFAULT_CLIENT_NAME = "Claude"
 MAX_CLIENT_NAME_LENGTH = 100
-MAX_CLIENTS_PER_DAY = 50
+MAX_CLIENTS_PER_DAY = 50  # global backstop
+REGISTER_LIMIT_PER_IP = 10
+REGISTER_WINDOW_SECONDS = 3600
 
 
 def www_authenticate_header():
@@ -90,6 +94,7 @@ def authorization_server():
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(limit=REGISTER_LIMIT_PER_IP, seconds=REGISTER_WINDOW_SECONDS)
 def register():
 	settings = get_settings()
 	if not settings.enabled:
@@ -113,7 +118,7 @@ def register():
 	allowed = allowed_redirect_uris(settings)
 	rejected = [uri for uri in redirect_uris if uri not in allowed]
 	if rejected:
-		return _error(400, "invalid_redirect_uri", _("Redirect URI not allowed: {0}").format(rejected[0]))
+		return _error(400, "invalid_redirect_uri", _("One or more redirect URIs are not allowed"))
 
 	for key, supported in (("grant_types", GRANT_TYPES), ("response_types", RESPONSE_TYPES)):
 		requested = data.get(key)
@@ -130,10 +135,7 @@ def register():
 	if auth_method not in TOKEN_ENDPOINT_AUTH_METHODS:
 		auth_method = DEFAULT_TOKEN_ENDPOINT_AUTH_METHOD
 
-	client_name = data.get("client_name")
-	client_name = (
-		client_name.strip()[:MAX_CLIENT_NAME_LENGTH] if isinstance(client_name, str) else ""
-	) or DEFAULT_CLIENT_NAME
+	client_name = sanitize_client_name(data.get("client_name"))
 
 	if _clients_created_today() >= MAX_CLIENTS_PER_DAY:
 		return _error(429, "too_many_requests", _("Too many client registrations today, try again later"))
@@ -168,6 +170,20 @@ def register():
 		status=201,
 		no_store=True,
 	)
+
+
+def sanitize_client_name(value):
+	"""Plain text only: drop `<`, `>`, `"` and control/format characters, collapse whitespace,
+	cap the length; falls back to the default name."""
+	if not isinstance(value, str):
+		return DEFAULT_CLIENT_NAME
+	cleaned = "".join(
+		" " if ch.isspace() else ch
+		for ch in value
+		if ch not in '<>"' and (ch.isspace() or unicodedata.category(ch)[0] != "C")
+	)
+	cleaned = " ".join(cleaned.split())[:MAX_CLIENT_NAME_LENGTH].strip()
+	return cleaned or DEFAULT_CLIENT_NAME
 
 
 def allowed_redirect_uris(settings=None):

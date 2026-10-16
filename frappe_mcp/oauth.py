@@ -32,7 +32,9 @@ PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource"
 SCOPES = ["all", "openid"]
 GRANT_TYPES = ["authorization_code", "refresh_token"]
 RESPONSE_TYPES = ["code"]
-TOKEN_ENDPOINT_AUTH_METHODS = ["client_secret_post", "client_secret_basic", "none"]
+# Frappe's token endpoint reads client credentials from the form body only (no HTTP Basic), so
+# client_secret_basic is not advertised; register() substitutes client_secret_post for it.
+TOKEN_ENDPOINT_AUTH_METHODS = ["client_secret_post", "none"]
 DEFAULT_TOKEN_ENDPOINT_AUTH_METHOD = "client_secret_post"
 
 # OAuth Clients created by register() carry this suffix in app_name (shown on Frappe's consent
@@ -131,8 +133,9 @@ def register():
 				_("{0} must be a subset of {1}").format(key, ", ".join(supported)),
 			)
 
+	# RFC 7591 3.2.1: the server may replace requested metadata values it does not support
 	auth_method = data.get("token_endpoint_auth_method")
-	if auth_method not in TOKEN_ENDPOINT_AUTH_METHODS:
+	if not isinstance(auth_method, str) or auth_method not in TOKEN_ENDPOINT_AUTH_METHODS:
 		auth_method = DEFAULT_TOKEN_ENDPOINT_AUTH_METHOD
 
 	client_name = sanitize_client_name(data.get("client_name"))

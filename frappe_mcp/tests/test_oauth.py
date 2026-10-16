@@ -84,7 +84,7 @@ class TestOAuthMetadata(FrappeTestCase):
 		self.assertEqual(body["code_challenge_methods_supported"], ["S256"])
 		self.assertEqual(
 			body["token_endpoint_auth_methods_supported"],
-			["client_secret_post", "client_secret_basic", "none"],
+			["client_secret_post", "none"],
 		)
 		self.assertEqual(body["scopes_supported"], ["all", "openid"])
 
@@ -230,6 +230,18 @@ class TestDynamicClientRegistration(FrappeTestCase):
 		client = frappe.get_doc("OAuth Client", body["client_id"])
 		self.assertEqual(client.redirect_uris.split(get_url_delimiter()), DEFAULT_REDIRECT_URIS)
 		self.assertEqual(client.default_redirect_uri, DEFAULT_REDIRECT_URIS[0])
+
+	def test_unsupported_auth_method_replaced_by_client_secret_post(self):
+		# RFC 7591 3.2.1: the server may substitute metadata it does not support
+		for method in ("client_secret_basic", "private_key_jwt", 42):
+			res = _register({"redirect_uris": [CALLBACK], "token_endpoint_auth_method": method})
+			self.assertEqual(res.status_code, 201, repr(method))
+			self.assertEqual(_json(res)["token_endpoint_auth_method"], "client_secret_post", repr(method))
+
+	def test_supported_auth_methods_kept(self):
+		for method in ("client_secret_post", "none"):
+			res = _register({"redirect_uris": [CALLBACK], "token_endpoint_auth_method": method})
+			self.assertEqual(_json(res)["token_endpoint_auth_method"], method)
 
 	def test_disallowed_redirect_400(self):
 		before = frappe.db.count("OAuth Client")

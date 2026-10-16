@@ -85,8 +85,8 @@ Open **MCP Settings**, section **Write Access**:
 
 - **Allow Write**: master switch for every write tool and `run_action`. Off by default; while it is off they fail with "Write access is disabled in MCP Settings" and read tools work as before.
 - **Write Allowed Roles**: only users holding one of these roles may write through Claude. Left empty, every user allowed to use the connector may (still limited by their own Frappe permissions). Example: `Accounts User` to let only accountants post.
-- **Write Blocked DocTypes**: readable by Claude but never created, changed, submitted, cancelled, amended or deleted through it. Seeded with the DocTypes that configure the system itself (System Settings, DocType, Custom Field, Property Setter, Role, Server Script, Client Script, Workflow, Print Format, Report, Notification, ...). The read **Blocked DocTypes** apply to writes and actions too.
-- **Blocked Methods**: dotted paths `run_action` refuses, one per line; an entry ending in `.*` blocks a whole prefix. Seeded with users, roles and permissions, backups, data import/export, renaming, bulk update, scheduler and RQ jobs, System Settings, OAuth and this app, plus the generic dispatchers that would bypass these guards: `frappe.client.*`, `frappe.desk.form.*`, `frappe.handler.*`, `frappe.desk.reportview.*`, `frappe.share.*`, `frappe.desk.query_report.*`. Use the document tools instead of `frappe.client`. Defaults are added once, like the blocked DocTypes; an entry you remove stays removed.
+- **Write Blocked DocTypes**: readable by Claude but never created, changed, submitted, cancelled, amended or deleted through it. Seeded with the DocTypes that configure the system itself (System Settings, DocType, Custom Field, Property Setter, Role, Server Script, Client Script, Workflow, Print Format, Report, Notification, Workspace, Page, Custom HTML Block, File, ...). The read **Blocked DocTypes** apply to writes and actions too. `run_action` also refuses every function defined in the controller package of a blocked or write-blocked DocType (for example `frappe.custom.doctype.custom_field.*` while Custom Field is write-blocked).
+- **Blocked Methods**: dotted paths `run_action` refuses, one per line; an entry ending in `.*` blocks a whole prefix. Seeded with users, roles and permissions, backups, data import/export, renaming, bulk update, scheduler and RQ jobs, System Settings, OAuth and this app, plus the generic dispatchers that would bypass these guards: `frappe.client.*`, `frappe.desk.form.*`, `frappe.handler.*`, `frappe.desk.reportview.*`, `frappe.share.*`, `frappe.desk.query_report.*`, `frappe.desk.treeview.get_all_nodes`, `frappe.model.mapper.map_docs`; query helpers that take a DocType inside their arguments (`frappe.desk.doctype.dashboard_chart.*`, `frappe.desk.doctype.number_card.*`, `frappe.desk.notifications.*`); and System Console, Recorder, two-factor, LDAP / S3 / Dropbox / Google Drive settings, `frappe.core.doctype.communication.email.make` and `frappe.email.*`. Use the document tools instead of `frappe.client`. Defaults are added once, like the blocked DocTypes; an entry you remove stays removed.
 
 Every write runs as the signed-in user with Frappe's normal permission, validation and workflow checks: Claude can do what the user can do in the desk, and nothing more. The server never sets `ignore_permissions`, and documents returned by mapper actions are rebuilt without the flags the mapper set before they are saved.
 
@@ -130,18 +130,20 @@ run_action  method="erpnext.accounts.doctype.bank_reconciliation_tool.bank_recon
 
 ### Audit
 
-Every write tool and `run_action` call is written to **MCP Request Log** (whatever **Log Requests** says), with the action method, arguments (secrets redacted), result and status, including failed attempts. The changed document also gets a timeline comment such as "Submitted via Claude (MCP) by jane@example.com" (not for deletions). A failed call is rolled back to the state before it.
+Every write tool and `run_action` call is written to **MCP Request Log** (whatever **Log Requests** says), with the action method, arguments, result and status, including failed attempts (one row per call). In the logged arguments, Password fields of `values` are dropped and the values of keys that look like secrets (`password`, `secret`, `token`, `api_key`, `private_key`, also inside JSON-string arguments) are replaced by `<redacted>`; a secret passed under any other key name is logged as given. The changed document also gets a timeline comment such as "Submitted via Claude (MCP) by jane@example.com" (not for deletions). A failed call is rolled back to the state before it.
 
 ### Risks
 
 - Claude's mistakes become real postings: ledger entries, stock movements, invoices, payments. Keep **Allow Write** off where you only want questions answered, restrict **Write Allowed Roles**, and leave claude.ai's per-tool approval on for write tools.
 - Corrections work as in the desk: cancel the document and amend it (`cancel_document`, `amend_document`), or create a reversing entry. Deleting is only possible for drafts and cancelled documents your role may delete.
 - Some whitelisted ERPNext / app functions check fewer permissions than the document tools, or commit the transaction themselves. They are just as reachable from the desk and REST API by the same user, so the connector adds no new exposure, but review **Blocked Methods** for functions you do not want Claude to run.
+- `run_action` keeps blocked DocTypes out of module functions on a best-effort basis: it scans the arguments (also nested and JSON-string ones) for DocType-like keys such as `doctype`, `document_type`, `reference_doctype`, `parenttype`, and checks dispatcher arguments (`method`, `query`, `cmd`, `tree_method`). A function that takes a DocType under another argument name is not caught: add module paths that reach sensitive data to **Blocked Methods**.
+- If a write call times out or returns nothing, the change may still have been made: search for the document before retrying (Claude is told to do so).
 - Review **MCP Request Log** and the document timelines regularly.
 
 ## Audit log
 
-When **Log requests** is ticked in MCP Settings, **MCP Request Log** stores every `tools/call` (user, tool, arguments, status, row count, duration, error) and every denied request from a signed-in user (connector disabled, role not allowed, website user). Other MCP methods (`initialize`, `tools/list`, pings) and unauthenticated requests are not logged. The log is registered in Log Settings with 30-day retention, so old entries are cleared automatically by the Log Settings scheduled job.
+When **Log requests** is ticked in MCP Settings, **MCP Request Log** stores every `tools/call` (user, tool, arguments with secret-like keys redacted, status, row count, duration, error; write tools and `run_action` keep the single row they always write) and every denied request from a signed-in user (connector disabled, role not allowed, website user). Other MCP methods (`initialize`, `tools/list`, pings) and unauthenticated requests are not logged. The log is registered in Log Settings with 30-day retention, so old entries are cleared automatically by the Log Settings scheduled job.
 
 ## Revoking access
 
@@ -167,6 +169,8 @@ When **Log requests** is ticked in MCP Settings, **MCP Request Log** stores ever
 - The connector URL's host must equal the site's `host_name`: the OAuth metadata `resource` is built from `host_name` and claude.ai checks that it matches the URL you entered. Redirects from `http://` to `https://` or to another host come from your proxy or Frappe Cloud, not from this app, and can make that check fail; always enter the exact HTTPS `host_name` URL.
 - Prepared reports (reports set to run in the background) can't be run through the connector and are not listed.
 - Virtual DocTypes (RQ Job, Recorder, and so on) are not exposed.
+- Submitting, cancelling or deleting a document whose child rows reference a blocked DocType (a Dynamic Link or reference field) is refused, like reading it.
+- `get_document` and `run_action` refuse results larger than 256 KB (as JSON); narrow the request. A `run_action` refused this way is rolled back.
 
 ## Production checklist
 

@@ -83,7 +83,8 @@ app_license = "mit"
 # ------------
 
 # before_install = "frappe_mcp.install.before_install"
-# after_install = "frappe_mcp.install.after_install"
+after_install = "frappe_mcp.install.after_install"
+after_migrate = "frappe_mcp.install.after_migrate"
 
 # Uninstallation
 # ------------

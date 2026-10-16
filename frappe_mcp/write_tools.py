@@ -20,11 +20,10 @@ from frappe_mcp.guards import (
 	ToolError,
 	canonical_name,
 	check_doctype,
-	check_reference_values,
+	check_document_references,
 	check_write_access,
 	check_write_blocked,
 	is_blocked,
-	reference_fields,
 	strip_secrets,
 	to_tool_error,
 )
@@ -202,7 +201,7 @@ def _load(meta, name, ptype):
 		raise ToolError(_("{0} {1} not found").format(meta.name, name))
 	doc = frappe.get_doc(meta.name, name)
 	doc.check_permission(ptype)
-	_check_references(meta, doc)
+	check_document_references(meta, doc)
 	return doc
 
 
@@ -211,28 +210,6 @@ def _check_doctype(doctype, ptype):
 	meta = check_doctype(doctype, ptype)
 	check_write_blocked(meta.name)
 	return meta
-
-
-def _check_dynamic_links(meta, row):
-	"""Refuse a Dynamic Link whose DocType source field names a blocked DocType."""
-	for df in meta.fields:
-		if df.fieldtype == "Dynamic Link" and df.options and is_blocked(row.get(df.options)):
-			raise ToolError(
-				_("Field {0} of {1} refers to a DocType that is not available to Claude").format(
-					df.options, meta.name
-				)
-			)
-
-
-def _check_references(meta, doc):
-	"""check_reference_values plus Dynamic Link pairs, on the document and on every child row."""
-	check_reference_values(meta, doc)
-	_check_dynamic_links(meta, doc)
-	for row in doc.get_all_children():
-		child_meta = frappe.get_meta(row.doctype)
-		if reference_fields(child_meta):
-			check_reference_values(child_meta, row)
-		_check_dynamic_links(child_meta, row)
 
 
 def _snapshot_callbacks():
@@ -298,10 +275,20 @@ def _loggable(doctype, args):
 	return args
 
 
-def _run(tool, args, work):
-	"""Run `work()` -> (doc, action, result) under a savepoint, with audit log and timeline comment."""
+def _summary(doctype, result):
+	"""(reference doctype, reference name, logged result) of a successful document tool call."""
+	return doctype, result.get("name"), {"name": result.get("name"), "docstatus": result.get("docstatus")}
+
+
+def _run(tool, args, work, *, method=None, logged_args=None, summarize=None):
+	"""Run `work()` -> (doc, action, result) under a savepoint, with audit log and timeline comment.
+
+	`action` may also be a list of (doc, action) pairs to comment on several documents. `summarize`
+	(result) -> (doctype, name, logged result) overrides what the success log row records.
+	"""
 	doctype, name = args.get("doctype"), args.get("name")
-	logged_args = _loggable(doctype, args)
+	if logged_args is None:
+		logged_args = _loggable(doctype, args)
 	callbacks = _snapshot_callbacks()
 	frappe.db.savepoint(SAVEPOINT)
 	try:
@@ -315,19 +302,14 @@ def _run(tool, args, work):
 			frappe.db.rollback()
 		_discard_callbacks(callbacks)
 		error = to_tool_error(e, tool)
-		audit.log_write(tool, doctype, name, None, logged_args, None, "Error", error=str(error))
+		audit.log_write(tool, doctype, name, method, logged_args, None, "Error", error=str(error))
 		raise error from None
-	if action:
-		audit.comment(doc, action)
-	audit.log_write(
-		tool,
-		doctype,
-		result.get("name"),
-		None,
-		logged_args,
-		{"name": result.get("name"), "docstatus": result.get("docstatus")},
-		"Success",
-	)
+	comments = action if isinstance(action, list) else [(doc, action)]
+	for target, text in comments:
+		if target is not None and text:
+			audit.comment(target, text)
+	ref_doctype, ref_name, logged = (summarize or (lambda r: _summary(doctype, r)))(result)
+	audit.log_write(tool, ref_doctype, ref_name, method, logged_args, logged, "Success")
 	return result
 
 
@@ -341,7 +323,7 @@ def create_document(*, doctype, values):
 		clean = _clean_values(meta, values)
 		doc = frappe.new_doc(meta.name)
 		_apply(doc, clean)
-		_check_references(meta, doc)
+		check_document_references(meta, doc)
 		doc.insert()
 		return doc, "Created", _result(doc)
 
@@ -362,7 +344,7 @@ def update_document(*, doctype, name, values, child_tables_mode="replace"):
 		if not clean:
 			raise ToolError(_("values must contain at least one field to change"))
 		_apply(doc, clean, child_tables_mode)
-		_check_references(meta, doc)
+		check_document_references(meta, doc)
 		doc.save()
 		return doc, "Updated", _result(doc)
 
@@ -412,7 +394,7 @@ def amend_document(*, doctype, name, values=None):
 		for d in [doc, *doc.get_all_children()]:
 			d.docstatus = 0
 		_apply(doc, clean)
-		_check_references(meta, doc)
+		check_document_references(meta, doc)
 		doc.insert()
 		return doc, "Amended", _result(doc)
 

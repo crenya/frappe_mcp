@@ -11,6 +11,7 @@ import frappe
 from frappe import _
 from frappe.permissions import get_doctypes_with_read
 
+from frappe_mcp.actions import ACTION_TOOLS
 from frappe_mcp.guards import (
 	NON_DATA_FIELDTYPES,
 	STANDARD_FIELDS,
@@ -19,7 +20,7 @@ from frappe_mcp.guards import (
 	add_reference_filters,
 	canonical_name,
 	check_doctype,
-	check_reference_values,
+	check_document_references,
 	clamp_limit,
 	get_fieldtype,
 	is_blocked,
@@ -193,7 +194,7 @@ def get_document(*, doctype, name):
 	doc = frappe.get_doc(doctype, name)
 	if not doc.has_permission("read"):
 		raise ToolError(_("No permission to read {0} {1}").format(doctype, name))
-	check_reference_values(meta, doc)
+	check_document_references(meta, doc)
 	doc.apply_fieldlevel_read_permissions()
 	data = doc.as_dict()
 	for key in [k for k in data if k.startswith("__")]:
@@ -490,6 +491,7 @@ TOOLS = {
 	},
 }
 TOOLS.update(WRITE_TOOLS)
+TOOLS.update(ACTION_TOOLS)
 
 
 _JSON_TYPES = {
@@ -497,6 +499,7 @@ _JSON_TYPES = {
 	"integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
 	"object": lambda v: isinstance(v, dict),
 	"array": lambda v: isinstance(v, list),
+	"boolean": lambda v: isinstance(v, bool),
 }
 
 

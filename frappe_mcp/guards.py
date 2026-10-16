@@ -332,6 +332,28 @@ def check_reference_values(meta, doc):
 			)
 
 
+def _check_dynamic_links(meta, row):
+	"""Refuse a Dynamic Link whose DocType source field names a blocked DocType."""
+	for df in meta.fields:
+		if df.fieldtype == "Dynamic Link" and df.options and is_blocked(row.get(df.options)):
+			raise ToolError(
+				_("Field {0} of {1} refers to a DocType that is not available to Claude").format(
+					df.options, meta.name
+				)
+			)
+
+
+def check_document_references(meta, doc):
+	"""check_reference_values plus Dynamic Link pairs, on the document and on every child row."""
+	check_reference_values(meta, doc)
+	_check_dynamic_links(meta, doc)
+	for row in doc.get_all_children():
+		child_meta = frappe.get_meta(row.doctype)
+		if reference_fields(child_meta):
+			check_reference_values(child_meta, row)
+		_check_dynamic_links(child_meta, row)
+
+
 METHOD_RE = re.compile(r"^[A-Za-z_][\w.]*$")
 
 
@@ -379,8 +401,12 @@ def is_method_blocked(dotted: str) -> bool:
 	return False
 
 
-def check_method(dotted: str) -> str:
-	"""Return `dotted` if it is a whitelisted, unblocked method path; otherwise raise ToolError."""
+def resolve_method(dotted: str):
+	"""Return the function behind a whitelisted, unblocked method path; otherwise raise ToolError.
+
+	Callers must run exactly the returned object (never resolve `dotted` again), so that what was
+	checked is what runs.
+	"""
 	refusal = ToolError(_("{0} is not an allowed action").format(repr(dotted)))
 	if not isinstance(dotted, str) or not METHOD_RE.match(dotted):
 		raise refusal
@@ -400,19 +426,30 @@ def check_method(dotted: str) -> str:
 	real = f"{getattr(fn, '__module__', '')}.{getattr(fn, '__name__', '')}"
 	if is_method_blocked(real):
 		raise refusal
+	return fn
+
+
+def check_method(dotted: str) -> str:
+	"""Return `dotted` if it is a whitelisted, unblocked method path; otherwise raise ToolError."""
+	resolve_method(dotted)
 	return dotted
 
 
 ACTION_DOCTYPE_KEYS = {"doctype", "dt", "reference_doctype", "ref_doctype", "parenttype"}
+# arguments that dispatchers (make_mapped_doc, map_docs, search_link's query, ...) call by name
+ACTION_METHOD_KEYS = {"method", "query", "cmd"}
 
 
 def check_action_args(args: dict) -> None:
-	"""Refuse a run_action call whose top-level doctype-like argument names a blocked DocType."""
+	"""Refuse a run_action call whose top-level doctype-like argument names a blocked DocType, or
+	whose method-like argument names a blocked method (dispatchers would call it on our behalf)."""
 	if not isinstance(args, dict):
 		return
 	for key, value in args.items():
 		if key in ACTION_DOCTYPE_KEYS and isinstance(value, str) and is_blocked(value):
 			raise ToolError(_("DocType {0} is not available to Claude").format(value))
+		if key in ACTION_METHOD_KEYS and isinstance(value, str) and is_method_blocked(value.strip()):
+			raise ToolError(_("{0} is not an allowed action").format(repr(value)))
 
 
 # Frappe exceptions whose message is meant for the user (bad input, missing permission, stale doc)

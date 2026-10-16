@@ -64,17 +64,45 @@ class ToolError(Exception):
 	"""An error whose message is safe to return to the MCP client."""
 
 
-def is_blocked(doctype: str) -> bool:
+# fields that name another DocType; rows pointing at a blocked DocType are hidden
+REFERENCE_FIELDNAMES = (
+	"reference_doctype",
+	"ref_doctype",
+	"reference_type",
+	"attached_to_doctype",
+	"link_doctype",
+)
+
+
+def _key(name) -> str:
+	return name.strip().lower() if isinstance(name, str) else ""
+
+
+def blocked_doctypes() -> list[str]:
 	settings = get_settings()
-	return doctype in {row.document_type for row in settings.get("blocked_doctypes") or []}
+	return [row.document_type for row in settings.get("blocked_doctypes") or [] if row.document_type]
+
+
+def is_blocked(doctype) -> bool:
+	"""Case- and whitespace-insensitive, because MariaDB matches names that way."""
+	key = _key(doctype)
+	return bool(key) and key in {_key(dt) for dt in blocked_doctypes()}
+
+
+def canonical_name(doctype_of_record: str, name) -> str | None:
+	"""Return the stored name only when `name` matches it exactly (no case/space folding)."""
+	if not name or not isinstance(name, str):
+		return None
+	stored = frappe.db.get_value(doctype_of_record, {"name": name}, "name")
+	return stored if stored == name else None
 
 
 def check_doctype(doctype, ptype: str = "read", allow_child: bool = False):
 	"""Ensure `doctype` exists, is not blocked, is not a child table and the user has `ptype`.
 
-	Returns the DocType meta.
+	`doctype` must be the exact canonical name. Returns the DocType meta.
 	"""
-	if not doctype or not isinstance(doctype, str) or not frappe.db.exists("DocType", doctype):
+	if not canonical_name("DocType", doctype):
 		raise ToolError(_("Unknown DocType: {0}").format(doctype))
 
 	if is_blocked(doctype):
@@ -201,8 +229,11 @@ def validate_filters(doctype, filters):
 	raise ToolError(_("filters must be an object or a list of [field, operator, value]"))
 
 
-def parse_order_by(doctype, order_by, extra_allowed=None):
-	"""Turn "<field> [asc|desc]" into a safe ORDER BY clause."""
+def parse_order_by(doctype, order_by, extra_allowed=None, only=None):
+	"""Turn "<field> [asc|desc]" into a safe ORDER BY clause.
+
+	`extra_allowed`: names accepted besides meta fields. `only`: if given, the field must be one of these.
+	"""
 	if order_by is None or order_by == "":
 		return None
 	if not isinstance(order_by, str):
@@ -213,6 +244,8 @@ def parse_order_by(doctype, order_by, extra_allowed=None):
 		raise ToolError(_("order_by must look like '<field> asc' or '<field> desc'"))
 
 	fieldname, direction = match.group(1), (match.group(2) or "asc").lower()
+	if only is not None and fieldname not in only:
+		raise ToolError(_("order_by must use one of: {0}").format(", ".join(sorted(only))))
 	if not (extra_allowed and fieldname in extra_allowed):
 		meta = frappe.get_meta(doctype)
 		get_fieldtype(meta, fieldname, readable_permlevels(meta))
@@ -254,3 +287,41 @@ def strip_secrets(doctype, data: dict) -> dict:
 				strip_secrets(df.options, row) if isinstance(row, dict) else row for row in rows
 			]
 	return data
+
+
+def reference_fields(meta) -> list[str]:
+	"""Fields of `meta` that hold a DocType name (Link to DocType, Data, or a Dynamic Link source)."""
+	dynamic_sources = {df.options for df in meta.fields if df.fieldtype == "Dynamic Link"}
+	out = []
+	for fieldname in REFERENCE_FIELDNAMES:
+		df = meta.get_field(fieldname)
+		if not df:
+			continue
+		if (
+			(df.fieldtype == "Link" and df.options == "DocType")
+			or df.fieldtype == "Data"
+			or fieldname in dynamic_sources
+		):
+			out.append(fieldname)
+	return out
+
+
+def add_reference_filters(meta, filters):
+	"""Append `[field, "not in", blocked]` for every reference field; returns list-form filters."""
+	if isinstance(filters, dict):
+		filters = [[k, *v] if isinstance(v, list) else [k, "=", v] for k, v in filters.items()]
+	filters = list(filters or [])
+	blocked = blocked_doctypes()
+	if blocked:
+		for fieldname in reference_fields(meta):
+			filters.append([fieldname, "not in", blocked])
+	return filters or None
+
+
+def check_reference_values(meta, doc):
+	"""Refuse a document whose reference field points at a blocked DocType."""
+	for fieldname in reference_fields(meta):
+		if is_blocked(doc.get(fieldname)):
+			raise ToolError(
+				_("{0} {1} refers to a DocType that is not available to Claude").format(meta.name, doc.name)
+			)

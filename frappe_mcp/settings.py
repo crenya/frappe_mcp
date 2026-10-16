@@ -22,6 +22,16 @@ DEFAULT_BLOCKED = [
 	"Token Cache",
 	"MCP Settings",
 	"MCP Request Log",
+	# indirect leakage: these hold copies/diffs/payloads of arbitrary documents
+	"Deleted Document",
+	"Version",
+	"DocShare",
+	"Prepared Report",
+	"Data Import",
+	"Data Export",
+	"Scheduled Job Log",
+	"Integration Request",
+	"Webhook Request Log",
 	# ERPNext / HRMS (only applied when installed)
 	"Salary Slip",
 	"Salary Structure Assignment",

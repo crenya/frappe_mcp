@@ -15,7 +15,10 @@ from frappe_mcp.guards import (
 	STANDARD_FIELDS,
 	TABLE_FIELDTYPES,
 	ToolError,
+	add_reference_filters,
+	canonical_name,
 	check_doctype,
+	check_reference_values,
 	clamp_limit,
 	get_fieldtype,
 	is_blocked,
@@ -79,8 +82,13 @@ def list_doctypes(args):
 	return _jsonable({"doctypes": out, "truncated": truncated})
 
 
-def _describe_fields(meta):
-	permlevels = readable_permlevels(meta)
+_UNSET = object()
+
+
+def _describe_fields(meta, permlevels=_UNSET):
+	"""Child tables have no permissions of their own: they inherit the parent's readable permlevels."""
+	if permlevels is _UNSET:
+		permlevels = readable_permlevels(meta)
 	fields, child_tables = [], []
 	for df in meta.fields:
 		if df.fieldtype in HIDDEN_DESCRIBE_FIELDTYPES:
@@ -94,7 +102,7 @@ def _describe_fields(meta):
 						"fieldname": df.fieldname,
 						"label": df.label,
 						"doctype": df.options,
-						"fields": _describe_fields(frappe.get_meta(df.options))[0],
+						"fields": _describe_fields(frappe.get_meta(df.options), permlevels)[0],
 					}
 				)
 			continue
@@ -148,10 +156,10 @@ def _default_fields(meta):
 
 
 def search_documents(args):
-	doctype = args["doctype"]
-	meta = check_doctype(doctype)
+	meta = check_doctype(args["doctype"])
+	doctype = meta.name
 	_not_single(meta)
-	filters = validate_filters(doctype, args.get("filters"))
+	filters = add_reference_filters(meta, validate_filters(doctype, args.get("filters")))
 	fields = validate_fields(doctype, args.get("fields")) or _default_fields(meta)
 	order_by = parse_order_by(doctype, args.get("order_by"))
 	limit = clamp_limit(args.get("limit"))
@@ -174,8 +182,8 @@ def search_documents(args):
 
 
 def get_document(args):
-	doctype, name = args["doctype"], args["name"]
-	meta = check_doctype(doctype)
+	meta = check_doctype(args["doctype"])
+	doctype, name = meta.name, args["name"]
 	if not isinstance(name, str) or not name:
 		raise ToolError(_("name must be a non-empty string"))
 	if meta.issingle:
@@ -186,6 +194,7 @@ def get_document(args):
 	doc = frappe.get_doc(doctype, name)
 	if not doc.has_permission("read"):
 		raise ToolError(_("No permission to read {0} {1}").format(doctype, name))
+	check_reference_values(meta, doc)
 	doc.apply_fieldlevel_read_permissions()
 	data = doc.as_dict()
 	for key in [k for k in data if k.startswith("__")]:
@@ -194,17 +203,17 @@ def get_document(args):
 
 
 def count_documents(args):
-	doctype = args["doctype"]
-	meta = check_doctype(doctype)
+	meta = check_doctype(args["doctype"])
+	doctype = meta.name
 	_not_single(meta)
-	filters = validate_filters(doctype, args.get("filters"))
+	filters = add_reference_filters(meta, validate_filters(doctype, args.get("filters")))
 	rows = frappe.get_list(doctype, filters=filters, fields=["count(`name`) as count"])
 	return {"doctype": doctype, "count": int(rows[0].count if rows else 0)}
 
 
 def aggregate(args):
-	doctype = args["doctype"]
-	meta = check_doctype(doctype)
+	meta = check_doctype(args["doctype"])
+	doctype = meta.name
 	_not_single(meta)
 	permlevels = readable_permlevels(meta)
 
@@ -239,10 +248,9 @@ def aggregate(args):
 		aliases.append(alias)
 		fields.append(f"{fn}(`{field}`) as {alias}")
 
-	filters = validate_filters(doctype, args.get("filters"))
-	order_by = parse_order_by(doctype, args.get("order_by"), extra_allowed=set(aliases))
-	if order_by and group_by is None and not order_by.startswith(tuple(f"`{a}`" for a in aliases)):
-		raise ToolError(_("order_by without group_by may only use a metric alias"))
+	filters = add_reference_filters(meta, validate_filters(doctype, args.get("filters")))
+	allowed_order = set(aliases) | ({group_by} if group_by is not None else set())
+	order_by = parse_order_by(doctype, args.get("order_by"), extra_allowed=allowed_order, only=allowed_order)
 	limit = clamp_limit(args.get("limit"))
 
 	rows = frappe.get_list(
@@ -300,7 +308,7 @@ def _check_report_filters(filters):
 		for v in values:
 			if isinstance(v, dict):
 				raise ToolError(_("Invalid report filter value"))
-			if isinstance(v, str) and frappe.db.exists("DocType", v) and is_blocked(v):
+			if is_blocked(v):
 				raise ToolError(_("DocType {0} is not available to Claude").format(v))
 	return filters
 
@@ -308,9 +316,9 @@ def _check_report_filters(filters):
 def run_report(args):
 	from frappe.desk.query_report import get_column_as_dict, run
 
-	report_name = args["report_name"]
-	if not isinstance(report_name, str) or not frappe.db.exists("Report", report_name):
-		raise ToolError(_("Report {0} not found").format(report_name))
+	report_name = canonical_name("Report", args["report_name"])
+	if not report_name:
+		raise ToolError(_("Report {0} not found").format(args["report_name"]))
 	report = frappe.db.get_value(
 		"Report", report_name, ["name", "ref_doctype", "report_type", "disabled"], as_dict=True
 	)
@@ -337,7 +345,8 @@ def run_report(args):
 	for row in data[:limit]:
 		if isinstance(row, list | tuple):
 			row = dict(zip(column_names, row, strict=False))
-		rows.append(row)
+		if isinstance(row, dict):
+			rows.append({name: row.get(name) for name in column_names})
 
 	return _jsonable(
 		{
@@ -472,9 +481,33 @@ TOOLS = {
 }
 
 
+_JSON_TYPES = {
+	"string": lambda v: isinstance(v, str),
+	"integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+	"object": lambda v: isinstance(v, dict),
+	"array": lambda v: isinstance(v, list),
+}
+
+
+def _check_types(schema, args):
+	for key, value in args.items():
+		if value is None:
+			continue
+		expected = schema["properties"][key].get("type")
+		if not expected:
+			continue
+		types = expected if isinstance(expected, list) else [expected]
+		if not any(_JSON_TYPES[t](value) for t in types):
+			raise ToolError(_("Argument {0} must be of type {1}").format(key, " or ".join(types)))
+
+
 def call_tool(name, args):
-	"""Validate arguments against the tool schema and run it, mapping Frappe errors to ToolError."""
-	spec = TOOLS.get(name)
+	"""Validate arguments against the tool schema and run it.
+
+	Every failure surfaces as ToolError with a client-safe message; unexpected exceptions are
+	logged to Error Log and never leak tracebacks.
+	"""
+	spec = TOOLS.get(name) if isinstance(name, str) else None
 	if not spec:
 		raise ToolError(_("Unknown tool: {0}").format(name))
 	if args is None:
@@ -489,6 +522,7 @@ def call_tool(name, args):
 	missing = [key for key in schema["required"] if args.get(key) in (None, "")]
 	if missing:
 		raise ToolError(_("Missing required argument(s): {0}").format(", ".join(missing)))
+	_check_types(schema, args)
 
 	try:
 		return spec["func"](args)
@@ -504,6 +538,10 @@ def call_tool(name, args):
 	except frappe.ValidationError as e:
 		frappe.clear_messages()
 		raise ToolError(_clean(e) or _("Invalid request")) from None
+	except Exception:
+		frappe.clear_messages()
+		frappe.log_error(title="frappe_mcp tool error")
+		raise ToolError(_("Internal error while running {0}").format(name)) from None
 
 
 def _clean(exc):

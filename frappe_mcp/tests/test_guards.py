@@ -158,3 +158,13 @@ class TestGuards(FrappeTestCase):
 		):
 			out = strip_secrets("Parent X", data)
 		self.assertEqual(out, {"name": "p", "items": [{"name": "c", "idx": 1}]})
+
+	def test_is_blocked_ignores_case_and_whitespace(self):
+		for variant in ("user", "USER", "User ", " oauth bearer token"):
+			self.assertTrue(is_blocked(variant), variant)
+
+	def test_check_doctype_requires_canonical_name(self):
+		for variant in ("user", "USER", "User ", "todo", "ToDo "):
+			with self.assertRaisesRegex(ToolError, "Unknown DocType", msg=repr(variant)):
+				check_doctype(variant)
+		self.assertEqual(check_doctype("ToDo").name, "ToDo")

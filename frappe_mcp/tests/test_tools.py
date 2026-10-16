@@ -9,6 +9,8 @@ from frappe_mcp.tools import TOOLS, call_tool
 
 TEST_ROLE = "_MCP Test Reader"
 TEST_USER = "mcp_restricted@example.com"
+PERM_DOCTYPES = ("ToDo", "Contact")
+CASE_VARIANTS = ("user", "USER", "User ", "oauth bearer token")
 
 
 def _call(_tool, **args):
@@ -83,18 +85,17 @@ class TestToolsAdmin(FrappeTestCase):
 			_call("describe_doctype", doctype="User")
 
 	def test_describe_omits_password(self):
-		# Social Login Key is blocked; test via a non-blocked doctype with Password field if any
-		for dt in frappe.get_all("DocField", filters={"fieldtype": "Password"}, pluck="parent"):
-			meta = frappe.get_meta(dt)
-			if meta.istable:
-				continue
-			try:
-				res = _call("describe_doctype", doctype=dt)
-			except ToolError:
-				continue
-			types = {f["fieldtype"] for f in res["fields"]}
-			self.assertNotIn("Password", types)
-			return
+		from frappe_mcp.tools import _describe_fields
+
+		meta = frappe.get_meta("Email Account")
+		self.assertEqual(meta.get_field("password").fieldtype, "Password")
+		fields, child_tables = _describe_fields(meta)
+		names = [f["fieldname"] for f in fields]
+		self.assertTrue(names)
+		self.assertNotIn("password", names)
+		self.assertNotIn("Password", {f["fieldtype"] for f in fields})
+		for child in child_tables:
+			self.assertNotIn("Password", {f["fieldtype"] for f in child["fields"]})
 
 	def test_search_documents(self):
 		res = _call(
@@ -201,17 +202,187 @@ class TestToolsAdmin(FrappeTestCase):
 		with self.assertRaises(ToolError):
 			_call("run_report", report_name="No Such Report Xyz")
 
+	def test_run_report_rows_projected_on_columns(self):
+		res = _call("run_report", report_name="Addresses And Contacts", filters={"reference_doctype": "ToDo"})
+		names = {c["fieldname"] for c in res["columns"]}
+		for row in res["rows"]:
+			self.assertEqual(set(row), names)
+
+	def test_run_report_case_variant_name_refused(self):
+		with self.assertRaisesRegex(ToolError, "not found"):
+			_call("run_report", report_name="addresses and contacts")
+		with self.assertRaisesRegex(ToolError, "not found"):
+			_call("run_report", report_name="Addresses And Contacts ")
+
+	def test_run_report_blocked_doctype_filter_any_case(self):
+		for value in ("User", "user", "USER ", ["ToDo", "user"]):
+			with self.assertRaisesRegex(ToolError, "not available", msg=repr(value)):
+				_call(
+					"run_report", report_name="Addresses And Contacts", filters={"reference_doctype": value}
+				)
+
+	def test_case_variants_of_blocked_doctypes_refused(self):
+		for variant in CASE_VARIANTS:
+			for tool, extra in [
+				("search_documents", {}),
+				("count_documents", {}),
+				("describe_doctype", {}),
+				("aggregate", {"metrics": [{"function": "count", "field": "name"}]}),
+				("get_document", {"name": "Administrator"}),
+			]:
+				with self.assertRaises(ToolError, msg=f"{tool} {variant!r}"):
+					call_tool(tool, {"doctype": variant, **extra})
+
+	def test_aggregate_order_by_must_be_group_or_alias(self):
+		with self.assertRaisesRegex(ToolError, "order_by"):
+			_call(
+				"aggregate",
+				doctype="ToDo",
+				metrics=[{"function": "count", "field": "name"}],
+				group_by="status",
+				order_by="priority desc",
+			)
+		res = _call(
+			"aggregate",
+			doctype="ToDo",
+			metrics=[{"function": "count", "field": "name"}],
+			group_by="status",
+			order_by="status asc",
+		)
+		self.assertTrue(res["rows"])
+
+	def test_argument_type_mismatch(self):
+		for tool, args in [
+			("list_doctypes", {"search": 5}),
+			("search_documents", {"doctype": "ToDo", "limit": "abc"}),
+			("search_documents", {"doctype": "ToDo", "filters": "status = 'Open'"}),
+			("search_documents", {"doctype": "ToDo", "fields": "name"}),
+			("run_report", {"report_name": "Addresses And Contacts", "filters": []}),
+			("get_document", {"doctype": ["ToDo"], "name": "x"}),
+			("search_documents", {"doctype": "ToDo", "limit": True}),
+		]:
+			with self.assertRaisesRegex(ToolError, "must be", msg=f"{tool} {args}"):
+				call_tool(tool, args)
+
+	def test_internal_error_is_wrapped(self):
+		from unittest.mock import patch
+
+		def boom(args):
+			raise RuntimeError("secret traceback detail")
+
+		with patch.dict(TOOLS["list_doctypes"], {"func": boom}):
+			with self.assertRaisesRegex(ToolError, "Internal error while running list_doctypes") as ctx:
+				call_tool("list_doctypes", {})
+		self.assertNotIn("secret", str(ctx.exception))
+
+
+class TestIndirectLeak(FrappeTestCase):
+	"""Rows that reference a blocked DocType (e.g. a Comment on a User) are hidden."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		cls.plain_todo = frappe.get_doc({"doctype": "ToDo", "description": "_mcp leak plain todo"}).insert()
+		cls.comment = frappe.get_doc(
+			{
+				"doctype": "Comment",
+				"comment_type": "Comment",
+				"reference_doctype": "User",
+				"reference_name": "Administrator",
+				"content": "_mcp leak comment",
+			}
+		).insert(ignore_permissions=True)
+		cls.ok_comment = frappe.get_doc(
+			{
+				"doctype": "Comment",
+				"comment_type": "Comment",
+				"reference_doctype": "ToDo",
+				"reference_name": cls.plain_todo.name,
+				"content": "_mcp leak ok comment",
+			}
+		).insert(ignore_permissions=True)
+		cls.todo = frappe.get_doc(
+			{
+				"doctype": "ToDo",
+				"description": "_mcp leak todo",
+				"reference_type": "User",
+				"reference_name": "Administrator",
+			}
+		).insert()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+
+	def test_default_blocklist_contains_indirect_doctypes(self):
+		from frappe_mcp.settings import DEFAULT_BLOCKED
+
+		for dt in (
+			"Deleted Document",
+			"Version",
+			"DocShare",
+			"Prepared Report",
+			"Data Import",
+			"Data Export",
+			"Scheduled Job Log",
+			"Integration Request",
+			"Webhook Request Log",
+		):
+			self.assertIn(dt, DEFAULT_BLOCKED)
+
+	def test_comment_on_blocked_doctype_hidden(self):
+		res = _call(
+			"search_documents",
+			doctype="Comment",
+			filters={"content": ["like", "_mcp leak%"]},
+			fields=["name", "content"],
+		)
+		self.assertEqual([r["content"] for r in res["rows"]], ["_mcp leak ok comment"])
+		count = _call("count_documents", doctype="Comment", filters=[["content", "like", "_mcp leak%"]])
+		self.assertEqual(count["count"], 1)
+		with self.assertRaisesRegex(ToolError, "not available"):
+			_call("get_document", doctype="Comment", name=self.comment.name)
+		self.assertEqual(
+			_call("get_document", doctype="Comment", name=self.ok_comment.name)["name"], self.ok_comment.name
+		)
+
+	def test_todo_on_blocked_doctype_hidden(self):
+		filters = {"description": ["like", "_mcp leak%"]}
+		res = _call("search_documents", doctype="ToDo", filters=filters, fields=["name", "description"])
+		self.assertEqual([r["description"] for r in res["rows"]], ["_mcp leak plain todo"])
+		self.assertEqual(_call("count_documents", doctype="ToDo", filters=filters)["count"], 1)
+		agg = _call(
+			"aggregate",
+			doctype="ToDo",
+			metrics=[{"function": "count", "field": "name"}],
+			group_by="reference_type",
+		)
+		self.assertNotIn("User", [r["reference_type"] for r in agg["rows"]])
+		with self.assertRaisesRegex(ToolError, "not available"):
+			_call("get_document", doctype="ToDo", name=self.todo.name)
+
+	def test_reference_fields_detected(self):
+		from frappe_mcp.guards import reference_fields
+
+		self.assertIn("reference_doctype", reference_fields(frappe.get_meta("Comment")))
+		self.assertIn("reference_doctype", reference_fields(frappe.get_meta("Communication")))
+		self.assertIn("attached_to_doctype", reference_fields(frappe.get_meta("File")))
+		self.assertIn("reference_type", reference_fields(frappe.get_meta("ToDo")))
+
 
 class TestToolsRestricted(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
 		frappe.set_user("Administrator")
-		cls.had_custom_perms = bool(frappe.db.exists("Custom DocPerm", {"parent": "ToDo"}))
+		cls.had_custom_perms = {
+			dt: bool(frappe.db.exists("Custom DocPerm", {"parent": dt})) for dt in PERM_DOCTYPES
+		}
 		if not frappe.db.exists("Role", TEST_ROLE):
 			frappe.get_doc({"doctype": "Role", "role_name": TEST_ROLE, "desk_access": 1}).insert()
-		add_permission("ToDo", TEST_ROLE, 0, "read")
-		frappe.clear_cache(doctype="ToDo")
+		for dt in PERM_DOCTYPES:
+			add_permission(dt, TEST_ROLE, 0, "read")
+			frappe.clear_cache(doctype=dt)
 		if not frappe.db.exists("User", TEST_USER):
 			user = frappe.get_doc(
 				{
@@ -232,11 +403,12 @@ class TestToolsRestricted(FrappeTestCase):
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
-		if not cls.had_custom_perms:
-			reset_perms("ToDo")
-		else:
-			frappe.db.delete("Custom DocPerm", {"parent": "ToDo", "role": TEST_ROLE})
-		frappe.clear_cache(doctype="ToDo")
+		for dt in PERM_DOCTYPES:
+			if not cls.had_custom_perms[dt]:
+				reset_perms(dt)
+			else:
+				frappe.db.delete("Custom DocPerm", {"parent": dt, "role": TEST_ROLE})
+			frappe.clear_cache(doctype=dt)
 		super().tearDownClass()
 
 	def setUp(self):
@@ -292,3 +464,9 @@ class TestToolsRestricted(FrappeTestCase):
 		self.assertNotIn("Addresses And Contacts", names)
 		with self.assertRaisesRegex(ToolError, "No permission"):
 			_call("run_report", report_name="Addresses And Contacts", filters={"reference_doctype": "ToDo"})
+
+	def test_describe_child_table_fields_for_restricted_user(self):
+		res = _call("describe_doctype", doctype="Contact")
+		email = [c for c in res["child_tables"] if c["doctype"] == "Contact Email"]
+		self.assertTrue(email)
+		self.assertIn("email_id", [f["fieldname"] for f in email[0]["fields"]])

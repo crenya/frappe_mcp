@@ -1,7 +1,9 @@
 app_name = "frappe_mcp"
 app_title = "Frappe Mcp"
 app_publisher = "sammish"
-app_description = "frappe_mcp"
+app_description = (
+	"Read-only MCP connector so Claude can query Frappe / ERPNext with each user's own permissions"
+)
 app_email = "sammish.thundiyil@gmail.com"
 app_license = "mit"
 
@@ -239,9 +241,10 @@ after_migrate = "frappe_mcp.install.after_migrate"
 # Automatically update python controller files with type annotations for this app.
 # export_python_type_annotations = True
 
-# default_log_clearing_doctypes = {
-# 	"Logging DocType Name": 30  # days to retain logs
-# }
+# audit log retention, registered in Log Settings (days)
+default_log_clearing_doctypes = {
+	"MCP Request Log": 30,
+}
 
 # Translation
 # ------------

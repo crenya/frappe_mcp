@@ -1,5 +1,5 @@
 app_name = "frappe_mcp"
-app_title = "Frappe Mcp"
+app_title = "Frappe MCP"
 app_publisher = "sammish"
 app_description = (
 	"Read-only MCP connector so Claude can query Frappe / ERPNext with each user's own permissions"
@@ -17,7 +17,7 @@ app_license = "mit"
 # 	{
 # 		"name": "frappe_mcp",
 # 		"logo": "/assets/frappe_mcp/logo.png",
-# 		"title": "Frappe Mcp",
+# 		"title": "Frappe MCP",
 # 		"route": "/frappe_mcp",
 # 		"has_permission": "frappe_mcp.api.permission.has_app_permission"
 # 	}

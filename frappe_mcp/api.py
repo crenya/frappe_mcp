@@ -46,6 +46,9 @@ class _Denied(Exception):
 		self.message = message
 
 
+# MCP endpoint must accept unauthenticated requests to answer 401 + WWW-Authenticate (MCP auth spec);
+# _check_access() and the Guest check below gate every tool call.
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST", "DELETE"])
 def mcp():
 	request = frappe.request

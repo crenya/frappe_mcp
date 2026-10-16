@@ -1,4 +1,5 @@
-"""Read-only MCP tools. Each tool takes an `args` dict and returns a JSON-serialisable dict.
+"""Read-only MCP tools. Each tool takes its schema arguments as keyword arguments and returns a
+JSON-serialisable dict.
 
 All data access runs as the session user through Frappe's permission-checked APIs
 (`frappe.get_list`, `doc.check_permission`, `frappe.desk.query_report.run`).
@@ -52,8 +53,7 @@ def _not_single(meta):
 # ---------------------------------------------------------------- tools
 
 
-def list_doctypes(args):
-	search, module = args.get("search"), args.get("module")
+def list_doctypes(*, search=None, module=None):
 	rows = frappe.get_all(
 		"DocType",
 		filters={"istable": 0, "is_virtual": 0},
@@ -119,8 +119,8 @@ def _describe_fields(meta, permlevels=_UNSET):
 	return fields, child_tables
 
 
-def describe_doctype(args):
-	meta = check_doctype(args["doctype"])
+def describe_doctype(*, doctype):
+	meta = check_doctype(doctype)
 	fields, child_tables = _describe_fields(meta)
 	return _jsonable(
 		{
@@ -155,16 +155,16 @@ def _default_fields(meta):
 	return fields
 
 
-def search_documents(args):
-	meta = check_doctype(args["doctype"])
+def search_documents(*, doctype, filters=None, fields=None, order_by=None, limit=None, start=None):
+	meta = check_doctype(doctype)
 	doctype = meta.name
 	_not_single(meta)
-	filters = add_reference_filters(meta, validate_filters(doctype, args.get("filters")))
-	fields = validate_fields(doctype, args.get("fields")) or _default_fields(meta)
-	order_by = parse_order_by(doctype, args.get("order_by"))
-	limit = clamp_limit(args.get("limit"))
+	filters = add_reference_filters(meta, validate_filters(doctype, filters))
+	fields = validate_fields(doctype, fields) or _default_fields(meta)
+	order_by = parse_order_by(doctype, order_by)
+	limit = clamp_limit(limit)
 	try:
-		start = max(0, int(args.get("start") or 0))
+		start = max(0, int(start or 0))
 	except (TypeError, ValueError):
 		raise ToolError(_("start must be an integer"))
 
@@ -181,9 +181,9 @@ def search_documents(args):
 	)
 
 
-def get_document(args):
-	meta = check_doctype(args["doctype"])
-	doctype, name = meta.name, args["name"]
+def get_document(*, doctype, name):
+	meta = check_doctype(doctype)
+	doctype = meta.name
 	if not isinstance(name, str) or not name:
 		raise ToolError(_("name must be a non-empty string"))
 	if meta.issingle:
@@ -202,27 +202,25 @@ def get_document(args):
 	return _jsonable(strip_secrets(doctype, data))
 
 
-def count_documents(args):
-	meta = check_doctype(args["doctype"])
+def count_documents(*, doctype, filters=None):
+	meta = check_doctype(doctype)
 	doctype = meta.name
 	_not_single(meta)
-	filters = add_reference_filters(meta, validate_filters(doctype, args.get("filters")))
+	filters = add_reference_filters(meta, validate_filters(doctype, filters))
 	rows = frappe.get_list(doctype, filters=filters, fields=["count(`name`) as count"])
 	return {"doctype": doctype, "count": int(rows[0].count if rows else 0)}
 
 
-def aggregate(args):
-	meta = check_doctype(args["doctype"])
+def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, limit=None):
+	meta = check_doctype(doctype)
 	doctype = meta.name
 	_not_single(meta)
 	permlevels = readable_permlevels(meta)
 
-	metrics = args.get("metrics")
 	if not isinstance(metrics, list) or not metrics or len(metrics) > 10:
 		raise ToolError(_("metrics must be a list of 1 to 10 {function, field} objects"))
 
 	fields, aliases = [], []
-	group_by = args.get("group_by")
 	if group_by is not None:
 		get_fieldtype(meta, group_by, permlevels)
 		fields.append(f"`{group_by}`")
@@ -248,10 +246,10 @@ def aggregate(args):
 		aliases.append(alias)
 		fields.append(f"{fn}(`{field}`) as {alias}")
 
-	filters = add_reference_filters(meta, validate_filters(doctype, args.get("filters")))
+	filters = add_reference_filters(meta, validate_filters(doctype, filters))
 	allowed_order = set(aliases) | ({group_by} if group_by is not None else set())
-	order_by = parse_order_by(doctype, args.get("order_by"), extra_allowed=allowed_order, only=allowed_order)
-	limit = clamp_limit(args.get("limit"))
+	order_by = parse_order_by(doctype, order_by, extra_allowed=allowed_order, only=allowed_order)
+	limit = clamp_limit(limit)
 
 	rows = frappe.get_list(
 		doctype,
@@ -279,8 +277,7 @@ def _report_allowed(report):
 	return None
 
 
-def list_reports(args):
-	search, module = args.get("search"), args.get("module")
+def list_reports(*, search=None, module=None):
 	rows = frappe.get_all(
 		"Report",
 		filters={"disabled": 0},
@@ -316,12 +313,13 @@ def _check_report_filters(filters):
 	return filters
 
 
-def run_report(args):
+def run_report(*, report_name, filters=None, limit=None):
 	from frappe.desk.query_report import get_column_as_dict, run
 
-	report_name = canonical_name("Report", args["report_name"])
+	requested_name = report_name
+	report_name = canonical_name("Report", requested_name)
 	if not report_name:
-		raise ToolError(_("Report {0} not found").format(args["report_name"]))
+		raise ToolError(_("Report {0} not found").format(requested_name))
 	report = frappe.db.get_value(
 		"Report",
 		report_name,
@@ -339,16 +337,16 @@ def run_report(args):
 	if error := _report_allowed(report):
 		raise ToolError(error)
 
-	filters = _check_report_filters(args.get("filters"))
-	limit = clamp_limit(args.get("limit"))
+	report_filters = _check_report_filters(filters)
+	limit = clamp_limit(limit)
 
 	# a Custom Report's saved filters replace the given ones unless are_default_filters is False
 	result = (
 		run(
 			report_name,
-			filters=json.dumps(filters),
+			filters=json.dumps(report_filters),
 			ignore_prepared_report=True,
-			are_default_filters=args.get("filters") is None,
+			are_default_filters=filters is None,
 		)
 		or {}
 	)
@@ -540,7 +538,7 @@ def call_tool(name, args):
 	_check_types(schema, args)
 
 	try:
-		return spec["func"](args)
+		return spec["func"](**args)
 	except ToolError:
 		frappe.clear_messages()
 		raise

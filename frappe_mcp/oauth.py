@@ -63,6 +63,8 @@ def after_request(response, request):
 		response.headers["WWW-Authenticate"] = www_authenticate_header()
 
 
+# RFC 9728 metadata must be public (fetched before login); returns only public URLs, no data.
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def protected_resource():
 	return _json_response(
@@ -76,6 +78,8 @@ def protected_resource():
 	)
 
 
+# RFC 8414 metadata must be public (fetched before login); returns only public URLs, no data.
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def authorization_server():
 	site = get_url()
@@ -95,6 +99,9 @@ def authorization_server():
 	)
 
 
+# RFC 7591 dynamic client registration is unauthenticated by design; gated by the enabled flag,
+# the redirect URI allow-list and a per-IP rate limit.
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 @rate_limit(limit=REGISTER_LIMIT_PER_IP, seconds=REGISTER_WINDOW_SECONDS)
 def register():

@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import re
 import secrets
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -472,9 +473,15 @@ class TestOAuthEndToEnd(FrappeTestCase):
 		self.assertIn("frappe.integrations.oauth2.approve", consent)
 		self.assertIn("Claude (MCP)", consent)
 
-		# 6. the user clicks Allow -> redirect to claude.ai with the code
+		# 6. the user clicks Allow -> redirect to claude.ai with the code. Frappe v15 since the
+		# Aug 2026 OAuth hardening whitelists approve for POST only (a CSRF-protected form on the
+		# consent page); older v15 releases navigate there with GET, which also accepts POST.
+		csrf = re.search(r'name="csrf_token" value="([^"]+)"', consent)
 		res = self._call(
-			self.browser, "get", "/api/method/frappe.integrations.oauth2.approve?" + encode_params(params)
+			self.browser,
+			"post",
+			"/api/method/frappe.integrations.oauth2.approve?" + encode_params(params),
+			data={"csrf_token": csrf.group(1)} if csrf else {},
 		)
 		self.assertIn(res.status_code, (301, 302, 303), res.get_data(as_text=True))
 		location = urlparse(res.headers["Location"])

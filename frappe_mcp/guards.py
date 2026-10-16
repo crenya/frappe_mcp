@@ -335,6 +335,22 @@ def check_reference_values(meta, doc):
 METHOD_RE = re.compile(r"^[A-Za-z_][\w.]*$")
 
 
+def write_blocked_doctypes() -> list[str]:
+	settings = get_settings()
+	return [row.document_type for row in settings.get("write_blocked_doctypes") or [] if row.document_type]
+
+
+def is_write_blocked(doctype) -> bool:
+	"""Case- and whitespace-insensitive, like `is_blocked`."""
+	key = _key(doctype)
+	return bool(key) and key in {_key(dt) for dt in write_blocked_doctypes()}
+
+
+def check_write_blocked(doctype) -> None:
+	if is_write_blocked(doctype):
+		raise ToolError(_("DocType {0} cannot be changed through Claude").format(doctype))
+
+
 def check_write_access() -> None:
 	"""Refuse unless writes are switched on and the user holds a write role (if any are configured)."""
 	settings = get_settings()
@@ -447,7 +463,8 @@ def to_tool_error(exc, tool) -> ToolError:
 		if isinstance(exc, ToolError):
 			return exc
 		if isinstance(exc, frappe.PermissionError):
-			detail = _join([_plain(frappe.flags.get("error_message")), _plain(exc), *_logged_messages()])
+			# not message_log: permission check logs can name linked values the user may not read
+			detail = _join([_plain(frappe.flags.get("error_message")), _plain(exc)])
 			return ToolError(_("No permission") + (": " + detail if detail else ""))
 		if isinstance(exc, frappe.DoesNotExistError):
 			return ToolError(_("Not found: {0}").format(_join([_plain(exc), *_logged_messages()])))

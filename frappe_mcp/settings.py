@@ -99,3 +99,45 @@ DEFAULT_REDIRECT_URIS = [
 
 def get_settings():
 	return frappe.get_cached_doc("MCP Settings")
+
+
+# Seeded into MCP Settings > Write Blocked DocTypes (same seed-once rule): readable by Claude, but
+# never changed by the write tools, because they configure the system itself.
+DEFAULT_WRITE_BLOCKED = [
+	"System Settings",
+	"DocType",
+	"DocField",
+	"DocPerm",
+	"Custom DocPerm",
+	"Role",
+	"Role Profile",
+	"Module Profile",
+	"User Type",
+	"Server Script",
+	"Client Script",
+	"Custom Field",
+	"Property Setter",
+	"Customize Form",
+	"Report",
+	"Print Format",
+	"Notification",
+	"Auto Email Report",
+	"Workflow",
+	"Workflow State",
+	"Workflow Action Master",
+	"Assignment Rule",
+	"Scheduled Job Type",
+	"Website Script",
+	"Web Form",
+	"Web Page",
+	"Website Settings",
+	"Website Theme",
+	"Workspace",
+	"Translation",
+	"Domain Settings",
+	"Print Settings",
+	"Navbar Settings",
+	"Installed Applications",
+	"Package",
+	"Module Def",
+]

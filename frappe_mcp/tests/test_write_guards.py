@@ -1,7 +1,7 @@
+import json
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
-
-import json
 
 from frappe_mcp import audit
 from frappe_mcp.guards import (
@@ -108,7 +108,9 @@ class TestWriteGuards(FrappeTestCase):
 
 	def test_audit_log_and_comment(self):
 		todo = frappe.get_doc({"doctype": "ToDo", "description": "audit test"}).insert()
-		audit.log_write("submit_document", "ToDo", todo.name, None, {"name": todo.name}, {"docstatus": 1}, "Success")
+		audit.log_write(
+			"submit_document", "ToDo", todo.name, None, {"name": todo.name}, {"docstatus": 1}, "Success"
+		)
 		log = frappe.get_all(
 			"MCP Request Log",
 			filters={"tool": "submit_document", "reference_name": todo.name},
@@ -145,7 +147,13 @@ class TestWriteGuards(FrappeTestCase):
 				check_method(m)
 
 	def test_new_defaults_reach_existing_install(self):
-		new = ["frappe.desk.form.*", "frappe.handler.*", "frappe.desk.reportview.*", "frappe.share.*", "frappe.desk.query_report.*"]
+		new = [
+			"frappe.desk.form.*",
+			"frappe.handler.*",
+			"frappe.desk.reportview.*",
+			"frappe.share.*",
+			"frappe.desk.query_report.*",
+		]
 		old = [m for m in DEFAULT_BLOCKED_METHODS if m not in new]
 		doc = _settings()
 		doc.blocked_methods = "\n".join(old)
@@ -170,7 +178,11 @@ class TestWriteGuards(FrappeTestCase):
 	def test_audit_arguments_stay_valid_json(self):
 		audit.log_write("create_document", "ToDo", "T-1", None, {"blob": "x" * 5000}, None, "Success")
 		row = frappe.get_all(
-			"MCP Request Log", filters={"reference_name": "T-1"}, fields=["arguments"], order_by="creation desc", limit=1
+			"MCP Request Log",
+			filters={"reference_name": "T-1"},
+			fields=["arguments"],
+			order_by="creation desc",
+			limit=1,
 		)[0]
 		parsed = json.loads(row.arguments)
 		self.assertTrue(parsed["truncated"])
@@ -196,3 +208,22 @@ class TestWriteGuards(FrappeTestCase):
 		finally:
 			audit._insert = orig
 		self.assertEqual(frappe.db.count("Error Log", {"method": "frappe_mcp audit failure"}), count + 1)
+
+	def test_write_blocked_seeded_once(self):
+		doc = _settings()
+		doc.set("write_blocked_doctypes", [])
+		doc.seeded_write_blocked = ""
+		self._save(doc)
+		ensure_defaults()
+		present = {r.document_type for r in _settings().write_blocked_doctypes}
+		self.assertIn("System Settings", present)
+		self.assertIn("Custom DocPerm", present)
+		self.assertNotIn("System Settings", {r.document_type for r in _settings().blocked_doctypes})
+		doc = _settings()
+		doc.set(
+			"write_blocked_doctypes",
+			[r for r in doc.write_blocked_doctypes if r.document_type != "Workspace"],
+		)
+		self._save(doc)
+		ensure_defaults()
+		self.assertNotIn("Workspace", {r.document_type for r in _settings().write_blocked_doctypes})

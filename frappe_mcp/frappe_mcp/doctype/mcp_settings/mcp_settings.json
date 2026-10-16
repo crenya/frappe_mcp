@@ -79,6 +79,13 @@
    "description": "Leave empty to allow any user allowed to use MCP (still subject to Frappe permissions)."
   },
   {
+   "fieldname": "write_blocked_doctypes",
+   "fieldtype": "Table",
+   "label": "Write Blocked DocTypes",
+   "options": "MCP Blocked DocType",
+   "description": "DocTypes Claude may read but never create, change, submit, cancel, amend or delete."
+  },
+  {
    "fieldname": "blocked_methods",
    "fieldtype": "Small Text",
    "label": "Blocked Methods",
@@ -91,6 +98,14 @@
    "hidden": 1,
    "read_only": 1,
    "description": "Default blocked methods already added once (one per line). Removed entries are not re-added."
+  },
+  {
+   "fieldname": "seeded_write_blocked",
+   "fieldtype": "Small Text",
+   "label": "Seeded Write Blocked",
+   "hidden": 1,
+   "read_only": 1,
+   "description": "Default write-blocked DocTypes already added once (one per line). Removed entries are not re-added."
   }
  ],
  "doctype": "DocType",
@@ -101,7 +116,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-16 10:00:00.000000",
- "modified": "2026-10-20 10:00:00.000000",
+ "modified": "2026-10-20 12:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",
@@ -117,7 +132,9 @@
   "write_section",
   "allow_write",
   "write_allowed_roles",
+  "write_blocked_doctypes",
   "blocked_methods",
-  "seeded_blocked_methods"
+  "seeded_blocked_methods",
+  "seeded_write_blocked"
  ]
 }

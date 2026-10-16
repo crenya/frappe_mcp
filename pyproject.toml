@@ -3,7 +3,7 @@ name = "frappe_mcp"
 authors = [
     { name = "sammish", email = "sammish.thundiyil@gmail.com"}
 ]
-description = "frappe_mcp"
+description = "Read-only MCP connector so Claude can query Frappe / ERPNext with each user's own permissions"
 requires-python = ">=3.10"
 readme = "README.md"
 dynamic = ["version"]

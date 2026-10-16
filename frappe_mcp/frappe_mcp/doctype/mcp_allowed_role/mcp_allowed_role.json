@@ -1,0 +1,31 @@
+{
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": [],
+ "fields": [
+  {
+   "fieldname": "role",
+   "fieldtype": "Link",
+   "label": "Role",
+   "options": "Role",
+   "in_list_view": 1,
+   "reqd": 1
+  }
+ ],
+ "doctype": "DocType",
+ "module": "Frappe Mcp",
+ "name": "MCP Allowed Role",
+ "owner": "Administrator",
+ "engine": "InnoDB",
+ "actions": [],
+ "links": [],
+ "creation": "2026-10-16 10:00:00.000000",
+ "modified": "2026-10-16 10:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "field_order": [
+  "role"
+ ]
+}

@@ -1,0 +1,73 @@
+import frappe
+
+MAX_ROWS_CAP = 1000
+
+# Seeded into MCP Settings > Blocked DocTypes by install.ensure_defaults, only for DocTypes that
+# exist on the site (so app-specific entries apply once their app is installed).
+DEFAULT_BLOCKED = [
+	# users, roles and sessions
+	"User",
+	"Has Role",
+	"User Permission",
+	"Role Profile",
+	"Session Default Settings",
+	# OAuth, login and stored credentials
+	"OAuth Client",
+	"OAuth Bearer Token",
+	"OAuth Authorization Code",
+	"OAuth Provider Settings",
+	"Social Login Key",
+	"Connected App",
+	"Token Cache",
+	"LDAP Settings",
+	# this app
+	"MCP Settings",
+	"MCP Request Log",
+	# logs and system internals
+	"Access Log",
+	"Activity Log",
+	"Console Log",
+	"Error Log",
+	"Request Log",
+	"Scheduled Job Log",
+	"RQ Job",
+	"RQ Worker",
+	"Recorder",
+	# email and outgoing messages (full message bodies, recipients)
+	"Email Account",
+	"Email Queue",
+	"Email Queue Recipient",
+	"SMS Settings",
+	"SMS Parameter",
+	# integrations: secrets, endpoints and request payloads
+	"Webhook",
+	"Webhook Header",
+	"Webhook Request Log",
+	"Integration Request",
+	"Google Settings",
+	"Dropbox Settings",
+	"S3 Backup Settings",
+	"Woocommerce Settings",
+	# indirect leakage: copies, diffs or exports of arbitrary documents
+	"Deleted Document",
+	"Version",
+	"DocShare",
+	"Prepared Report",
+	"Data Import",
+	"Data Export",
+	# ERPNext / HRMS payroll and banking (only applied when installed)
+	"Salary Slip",
+	"Salary Structure Assignment",
+	"Salary Structure",
+	"Bank Account",
+	"Plaid Settings",
+]
+
+DEFAULT_REDIRECT_URIS = [
+	"https://claude.ai/api/mcp/auth_callback",
+	"https://claude.com/api/mcp/auth_callback",
+]
+
+
+def get_settings():
+	return frappe.get_cached_doc("MCP Settings")

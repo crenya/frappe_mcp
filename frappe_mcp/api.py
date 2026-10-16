@@ -1,0 +1,272 @@
+"""MCP Streamable HTTP endpoint (stateless, JSON responses, no SSE).
+
+`POST /api/method/frappe_mcp.api.mcp` carries one JSON-RPC 2.0 message per request.
+Frappe has already resolved `Authorization: Bearer <token>` / `token key:secret` into
+`frappe.session.user` before this runs; a Guest session gets 401 so that the client starts
+the OAuth flow advertised by the protected resource metadata.
+"""
+
+import json
+import time
+
+import frappe
+from frappe import _
+from werkzeug.wrappers import Response
+
+import frappe_mcp
+from frappe_mcp.guards import ToolError
+from frappe_mcp.oauth import www_authenticate_header
+from frappe_mcp.settings import get_settings
+from frappe_mcp.tools import TOOLS, call_tool
+
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
+LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
+MAX_LOGGED_ARGS = 2000
+
+PARSE_ERROR = -32700
+INVALID_REQUEST = -32600
+METHOD_NOT_FOUND = -32601
+INVALID_PARAMS = -32602
+INTERNAL_ERROR = -32603
+SERVER_ERROR = -32000
+
+INSTRUCTIONS = (
+	"This is a read-only connector to the user's Frappe/ERPNext system: it can look up, search, "
+	"count, aggregate and report on records but never create, change or delete anything. Every "
+	"result respects the signed-in user's own permissions, so data they may not read is simply not "
+	"returned. Call describe_doctype before filtering or selecting fields on a DocType you are not "
+	"familiar with, and use list_doctypes / list_reports to discover what is available."
+)
+
+
+class _Denied(Exception):
+	def __init__(self, status, message):
+		super().__init__(message)
+		self.status = status
+		self.message = message
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST", "DELETE"])
+def mcp():
+	request = frappe.request
+	if request.method != "POST":
+		# no SSE stream (GET) and no sessions to terminate (DELETE)
+		return _json_response(
+			_error(None, SERVER_ERROR, _("Method not allowed; use POST")),
+			status=405,
+			headers={"Allow": "POST"},
+		)
+
+	user = frappe.session.user
+	settings = get_settings()
+	raw = request.get_data(as_text=True)
+
+	try:
+		_check_access(settings, user)
+	except _Denied as e:
+		_log_denied(settings, user, raw, e.message)
+		return _json_response(_error(None, SERVER_ERROR, e.message), status=e.status)
+
+	if user == "Guest":
+		return _json_response(
+			_error(None, SERVER_ERROR, _("Authentication required")),
+			status=401,
+			headers={"WWW-Authenticate": www_authenticate_header()},
+		)
+
+	try:
+		message = json.loads(raw)
+	except ValueError:
+		return _json_response(_error(None, PARSE_ERROR, _("Parse error: body is not valid JSON")), status=400)
+
+	if isinstance(message, list):
+		return _json_response(_error(None, INVALID_REQUEST, _("Invalid Request: batching not supported")))
+	if not isinstance(message, dict):
+		return _json_response(_error(None, INVALID_REQUEST, _("Invalid Request")))
+
+	if "method" not in message and ("result" in message or "error" in message):
+		# a response to a server->client request; we never send any, just acknowledge
+		return Response(status=202)
+
+	msg_id = message.get("id")
+	method = message.get("method")
+	if message.get("jsonrpc") != "2.0" or not isinstance(method, str) or not method:
+		# a message without an id is a notification we cannot accept: HTTP error, not 202
+		status = 200 if "id" in message else 400
+		return _json_response(_error(msg_id, INVALID_REQUEST, _("Invalid Request")), status=status)
+
+	if "id" not in message:
+		# notification (e.g. notifications/initialized): no response body
+		return Response(status=202)
+
+	params = message.get("params")
+	if params is None:
+		params = {}
+
+	try:
+		body = _dispatch(settings, user, msg_id, method, params)
+	except Exception:
+		frappe.log_error(title="frappe_mcp endpoint error")
+		body = _error(msg_id, INTERNAL_ERROR, _("Internal error"))
+	return _json_response(body)
+
+
+def _check_access(settings, user):
+	if not settings.enabled:
+		raise _Denied(503, _("The MCP connector is disabled on this site"))
+	if user == "Guest":
+		return
+
+	allowed = {row.role for row in settings.get("allowed_roles") or [] if row.role}
+	if allowed:
+		if not allowed & set(frappe.get_roles(user)):
+			raise _Denied(403, _("You are not allowed to use the MCP connector"))
+	elif user != "Administrator" and frappe.db.get_value("User", user, "user_type") != "System User":
+		raise _Denied(403, _("The MCP connector is only available to desk users"))
+
+
+def _dispatch(settings, user, msg_id, method, params):
+	if not isinstance(params, dict):
+		return _error(msg_id, INVALID_PARAMS, _("params must be an object"))
+
+	if method == "initialize":
+		requested = params.get("protocolVersion")
+		version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else LATEST_PROTOCOL_VERSION
+		return _result(
+			msg_id,
+			{
+				"protocolVersion": version,
+				"capabilities": {"tools": {"listChanged": False}},
+				"serverInfo": {"name": "frappe_mcp", "version": frappe_mcp.__version__},
+				"instructions": INSTRUCTIONS,
+			},
+		)
+
+	if method == "ping":
+		return _result(msg_id, {})
+
+	if method == "tools/list":
+		return _result(msg_id, {"tools": [_tool_definition(name, spec) for name, spec in TOOLS.items()]})
+
+	if method == "tools/call":
+		return _tools_call(settings, user, msg_id, params)
+
+	return _error(msg_id, METHOD_NOT_FOUND, _("Method not found: {0}").format(method))
+
+
+def _tool_definition(name, spec):
+	return {
+		"name": name,
+		"description": spec["description"],
+		"inputSchema": spec["inputSchema"],
+		"annotations": {
+			"title": spec.get("title") or name.replace("_", " ").title(),
+			"readOnlyHint": True,
+			"openWorldHint": False,
+		},
+	}
+
+
+def _tools_call(settings, user, msg_id, params):
+	name = params.get("name")
+	arguments = params.get("arguments")
+	if arguments is None:
+		arguments = {}
+	if not isinstance(name, str) or name not in TOOLS:
+		return _error(msg_id, INVALID_PARAMS, _("Unknown tool: {0}").format(name))
+	if not isinstance(arguments, dict):
+		return _error(msg_id, INVALID_PARAMS, _("arguments must be an object"))
+
+	started = time.monotonic()
+	row_count = None
+	try:
+		output = call_tool(name, arguments)
+		# round-trip so that structuredContent is guaranteed plain JSON
+		text = json.dumps(output, default=str, ensure_ascii=False)
+		structured = json.loads(text)
+		if isinstance(structured, dict) and isinstance(structured.get("rows"), list):
+			row_count = len(structured["rows"])
+		result = {
+			"content": [{"type": "text", "text": text}],
+			"structuredContent": structured,
+			"isError": False,
+		}
+		status, error = "Success", None
+	except ToolError as e:
+		error = str(e) or _("Tool error")
+		result = {"content": [{"type": "text", "text": error}], "isError": True}
+		status = "Error"
+
+	if settings.log_requests:
+		_log(
+			user=user,
+			method="tools/call",
+			tool=name,
+			arguments=_truncate(json.dumps(arguments, default=str, ensure_ascii=False)),
+			status=status,
+			row_count=row_count,
+			duration_ms=int((time.monotonic() - started) * 1000),
+			error=error,
+		)
+	return _result(msg_id, result)
+
+
+def _log_denied(settings, user, raw, message):
+	if user == "Guest" or not settings.log_requests:
+		return
+	method = tool = None
+	try:
+		parsed = json.loads(raw)
+		if isinstance(parsed, dict):
+			method = parsed.get("method") if isinstance(parsed.get("method"), str) else None
+			params = parsed.get("params")
+			if method == "tools/call" and isinstance(params, dict) and isinstance(params.get("name"), str):
+				tool = params["name"]
+	except ValueError:
+		pass
+	_log(user=user, method=method, tool=tool, status="Denied", error=message)
+
+
+def _log(**fields):
+	"""Write an MCP Request Log row; a logging failure must never break the response."""
+	try:
+		frappe.db.savepoint("frappe_mcp_log")
+	except Exception:
+		return
+	try:
+		_insert_log(**fields)
+	except Exception:
+		try:
+			frappe.db.rollback(save_point="frappe_mcp_log")
+		except Exception:
+			pass
+
+
+def _insert_log(**fields):
+	for key in ("method", "tool", "error"):
+		if fields.get(key):
+			fields[key] = _truncate(str(fields[key]), 140 if key != "error" else MAX_LOGGED_ARGS)
+	frappe.get_doc({"doctype": "MCP Request Log", **fields}).insert(ignore_permissions=True)
+
+
+def _truncate(text, limit=MAX_LOGGED_ARGS):
+	return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _result(msg_id, result):
+	return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+
+
+def _error(msg_id, code, message):
+	return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+
+
+def _json_response(body, status=200, headers=None):
+	response = Response(
+		json.dumps(body, default=str, ensure_ascii=False),
+		status=status,
+		content_type="application/json",
+	)
+	for key, value in (headers or {}).items():
+		response.headers[key] = value
+	return response

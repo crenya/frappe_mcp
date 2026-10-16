@@ -1,0 +1,85 @@
+{
+ "autoname": "hash",
+ "track_changes": 0,
+ "in_create": 1,
+ "read_only": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "delete": 1,
+   "report": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "method",
+   "fieldtype": "Data",
+   "label": "Method"
+  },
+  {
+   "fieldname": "tool",
+   "fieldtype": "Data",
+   "label": "Tool",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "arguments",
+   "fieldtype": "Code",
+   "label": "Arguments",
+   "options": "JSON"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Success\nError\nDenied",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "row_count",
+   "fieldtype": "Int",
+   "label": "Row Count"
+  },
+  {
+   "fieldname": "duration_ms",
+   "fieldtype": "Int",
+   "label": "Duration (ms)"
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Small Text",
+   "label": "Error"
+  }
+ ],
+ "doctype": "DocType",
+ "module": "Frappe Mcp",
+ "name": "MCP Request Log",
+ "owner": "Administrator",
+ "engine": "InnoDB",
+ "actions": [],
+ "links": [],
+ "creation": "2026-10-16 10:00:00.000000",
+ "modified": "2026-10-16 10:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "field_order": [
+  "user",
+  "method",
+  "tool",
+  "arguments",
+  "status",
+  "row_count",
+  "duration_ms",
+  "error"
+ ]
+}

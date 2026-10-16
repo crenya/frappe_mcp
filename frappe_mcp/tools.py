@@ -1,0 +1,565 @@
+"""Read-only MCP tools. Each tool takes an `args` dict and returns a JSON-serialisable dict.
+
+All data access runs as the session user through Frappe's permission-checked APIs
+(`frappe.get_list`, `doc.check_permission`, `frappe.desk.query_report.run`).
+"""
+
+import json
+
+import frappe
+from frappe import _
+from frappe.permissions import get_doctypes_with_read
+
+from frappe_mcp.guards import (
+	NON_DATA_FIELDTYPES,
+	STANDARD_FIELDS,
+	TABLE_FIELDTYPES,
+	ToolError,
+	add_reference_filters,
+	canonical_name,
+	check_doctype,
+	check_reference_values,
+	clamp_limit,
+	get_fieldtype,
+	is_blocked,
+	parse_order_by,
+	readable_permlevels,
+	strip_secrets,
+	validate_fields,
+	validate_filters,
+)
+
+MAX_LISTED = 300
+AGGREGATE_FUNCTIONS = ("sum", "avg", "min", "max", "count")
+NUMERIC_FIELDTYPES = {"Int", "Float", "Currency", "Percent", "Duration", "Rating"}
+ORDERABLE_FIELDTYPES = NUMERIC_FIELDTYPES | {"Date", "Datetime", "Time"}
+HIDDEN_DESCRIBE_FIELDTYPES = (NON_DATA_FIELDTYPES - TABLE_FIELDTYPES) | {"Password"}
+
+
+def _jsonable(value):
+	return json.loads(frappe.as_json(value))
+
+
+def _matches(text, search):
+	return not search or search.lower() in (text or "").lower()
+
+
+def _not_single(meta):
+	if meta.issingle:
+		raise ToolError(_("{0} is a single DocType; use get_document with name {0}").format(meta.name))
+
+
+# ---------------------------------------------------------------- tools
+
+
+def list_doctypes(args):
+	search, module = args.get("search"), args.get("module")
+	rows = frappe.get_all(
+		"DocType",
+		filters={"istable": 0, "is_virtual": 0},
+		fields=["name", "module", "description", "is_submittable", "issingle"],
+		order_by="name asc",
+	)
+	# cheap pre-filter from role permissions; has_permission below stays authoritative
+	candidates = None
+	if frappe.session.user != "Administrator":
+		candidates = set(get_doctypes_with_read())
+	out = []
+	truncated = False
+	for row in rows:
+		if candidates is not None and row.name not in candidates:
+			continue
+		if not (_matches(row.name, search) or _matches(row.description, search)):
+			continue
+		if module and row.module != module:
+			continue
+		if is_blocked(row.name) or not frappe.has_permission(row.name, "read"):
+			continue
+		if len(out) >= MAX_LISTED:
+			truncated = True
+			break
+		out.append(row)
+	return _jsonable({"doctypes": out, "truncated": truncated})
+
+
+_UNSET = object()
+
+
+def _describe_fields(meta, permlevels=_UNSET):
+	"""Child tables have no permissions of their own: they inherit the parent's readable permlevels."""
+	if permlevels is _UNSET:
+		permlevels = readable_permlevels(meta)
+	fields, child_tables = [], []
+	for df in meta.fields:
+		if df.fieldtype in HIDDEN_DESCRIBE_FIELDTYPES:
+			continue
+		if permlevels is not None and (df.permlevel or 0) not in permlevels:
+			continue
+		if df.fieldtype in TABLE_FIELDTYPES:
+			if df.options and not is_blocked(df.options):
+				child_tables.append(
+					{
+						"fieldname": df.fieldname,
+						"label": df.label,
+						"doctype": df.options,
+						"fields": _describe_fields(frappe.get_meta(df.options), permlevels)[0],
+					}
+				)
+			continue
+		fields.append(
+			{
+				"fieldname": df.fieldname,
+				"label": df.label,
+				"fieldtype": df.fieldtype,
+				"options": df.options,
+				"reqd": df.reqd,
+				"in_list_view": df.in_list_view,
+			}
+		)
+	return fields, child_tables
+
+
+def describe_doctype(args):
+	meta = check_doctype(args["doctype"])
+	fields, child_tables = _describe_fields(meta)
+	return _jsonable(
+		{
+			"name": meta.name,
+			"module": meta.module,
+			"description": meta.description,
+			"is_submittable": meta.is_submittable,
+			"issingle": meta.issingle,
+			"title_field": meta.title_field,
+			"standard_fields": list(STANDARD_FIELDS),
+			"fields": fields,
+			"child_tables": child_tables,
+		}
+	)
+
+
+def _default_fields(meta):
+	permlevels = readable_permlevels(meta)
+	fields = ["name"]
+
+	def _add(fieldname):
+		if fieldname and fieldname not in fields:
+			try:
+				get_fieldtype(meta, fieldname, permlevels)
+			except ToolError:
+				return
+			fields.append(fieldname)
+
+	_add(meta.title_field)
+	for df in [d for d in meta.fields if d.in_list_view][:8]:
+		_add(df.fieldname)
+	return fields
+
+
+def search_documents(args):
+	meta = check_doctype(args["doctype"])
+	doctype = meta.name
+	_not_single(meta)
+	filters = add_reference_filters(meta, validate_filters(doctype, args.get("filters")))
+	fields = validate_fields(doctype, args.get("fields")) or _default_fields(meta)
+	order_by = parse_order_by(doctype, args.get("order_by"))
+	limit = clamp_limit(args.get("limit"))
+	try:
+		start = max(0, int(args.get("start") or 0))
+	except (TypeError, ValueError):
+		raise ToolError(_("start must be an integer"))
+
+	rows = frappe.get_list(
+		doctype,
+		filters=filters,
+		fields=fields,
+		order_by=order_by,
+		limit_start=start,
+		limit_page_length=limit,
+	)
+	return _jsonable(
+		{"doctype": doctype, "rows": rows, "count_returned": len(rows), "limit": limit, "start": start}
+	)
+
+
+def get_document(args):
+	meta = check_doctype(args["doctype"])
+	doctype, name = meta.name, args["name"]
+	if not isinstance(name, str) or not name:
+		raise ToolError(_("name must be a non-empty string"))
+	if meta.issingle:
+		name = doctype
+	elif not frappe.db.exists(doctype, name):
+		raise ToolError(_("{0} {1} not found").format(doctype, name))
+
+	doc = frappe.get_doc(doctype, name)
+	if not doc.has_permission("read"):
+		raise ToolError(_("No permission to read {0} {1}").format(doctype, name))
+	check_reference_values(meta, doc)
+	doc.apply_fieldlevel_read_permissions()
+	data = doc.as_dict()
+	for key in [k for k in data if k.startswith("__")]:
+		data.pop(key)
+	return _jsonable(strip_secrets(doctype, data))
+
+
+def count_documents(args):
+	meta = check_doctype(args["doctype"])
+	doctype = meta.name
+	_not_single(meta)
+	filters = add_reference_filters(meta, validate_filters(doctype, args.get("filters")))
+	rows = frappe.get_list(doctype, filters=filters, fields=["count(`name`) as count"])
+	return {"doctype": doctype, "count": int(rows[0].count if rows else 0)}
+
+
+def aggregate(args):
+	meta = check_doctype(args["doctype"])
+	doctype = meta.name
+	_not_single(meta)
+	permlevels = readable_permlevels(meta)
+
+	metrics = args.get("metrics")
+	if not isinstance(metrics, list) or not metrics or len(metrics) > 10:
+		raise ToolError(_("metrics must be a list of 1 to 10 {function, field} objects"))
+
+	fields, aliases = [], []
+	group_by = args.get("group_by")
+	if group_by is not None:
+		get_fieldtype(meta, group_by, permlevels)
+		fields.append(f"`{group_by}`")
+
+	for metric in metrics:
+		if not isinstance(metric, dict) or set(metric) - {"function", "field"}:
+			raise ToolError(_("Each metric must be an object {function, field}"))
+		fn = metric.get("function")
+		if not isinstance(fn, str) or fn.lower() not in AGGREGATE_FUNCTIONS:
+			raise ToolError(
+				_("Unsupported function {0}. Allowed: {1}").format(repr(fn), ", ".join(AGGREGATE_FUNCTIONS))
+			)
+		fn = fn.lower()
+		field = metric.get("field") or "name"
+		fieldtype = get_fieldtype(meta, field, permlevels)
+		if fn in ("sum", "avg") and fieldtype not in NUMERIC_FIELDTYPES:
+			raise ToolError(_("{0} needs a numeric field; {1} is {2}").format(fn, field, fieldtype))
+		if fn in ("min", "max") and fieldtype not in ORDERABLE_FIELDTYPES:
+			raise ToolError(_("{0} needs a numeric or date field; {1} is {2}").format(fn, field, fieldtype))
+		alias = f"{fn}_{field}"
+		if alias in aliases:
+			continue
+		aliases.append(alias)
+		fields.append(f"{fn}(`{field}`) as {alias}")
+
+	filters = add_reference_filters(meta, validate_filters(doctype, args.get("filters")))
+	allowed_order = set(aliases) | ({group_by} if group_by is not None else set())
+	order_by = parse_order_by(doctype, args.get("order_by"), extra_allowed=allowed_order, only=allowed_order)
+	limit = clamp_limit(args.get("limit"))
+
+	rows = frappe.get_list(
+		doctype,
+		filters=filters,
+		fields=fields,
+		group_by=f"`{group_by}`" if group_by is not None else None,
+		order_by=order_by or (f"`{aliases[0]}` desc" if group_by is not None else None),
+		limit_page_length=limit,
+	)
+	return _jsonable({"doctype": doctype, "group_by": group_by, "rows": rows, "limit": limit})
+
+
+def _report_allowed(report):
+	"""report: dict-like with name, ref_doctype and prepared_report. Returns error message or None."""
+	if report.prepared_report:
+		return _("This report runs in the background and can't be used from Claude")
+	if not report.ref_doctype or not frappe.db.exists("DocType", report.ref_doctype):
+		return _("Report {0} has no valid reference DocType").format(report.name)
+	if is_blocked(report.ref_doctype):
+		return _("Report {0} is not available to Claude").format(report.name)
+	if not frappe.has_permission(report.ref_doctype, "report"):
+		return _("No permission to run report {0}").format(report.name)
+	if not frappe.get_doc("Report", report.name).is_permitted():
+		return _("No permission to run report {0}").format(report.name)
+	return None
+
+
+def list_reports(args):
+	search, module = args.get("search"), args.get("module")
+	rows = frappe.get_all(
+		"Report",
+		filters={"disabled": 0},
+		fields=["name", "report_type", "ref_doctype", "module", "is_standard", "prepared_report"],
+		order_by="name asc",
+	)
+	out, truncated = [], False
+	for row in rows:
+		if not _matches(row.name, search) or (module and row.module != module):
+			continue
+		if _report_allowed(row):
+			continue
+		if len(out) >= MAX_LISTED:
+			truncated = True
+			break
+		row.pop("prepared_report", None)
+		out.append(row)
+	return _jsonable({"reports": out, "truncated": truncated})
+
+
+def _check_report_filters(filters):
+	if filters is None:
+		return {}
+	if not isinstance(filters, dict):
+		raise ToolError(_("filters must be an object of report filter values"))
+	for value in filters.values():
+		values = value if isinstance(value, list) else [value]
+		for v in values:
+			if isinstance(v, dict):
+				raise ToolError(_("Invalid report filter value"))
+			if is_blocked(v):
+				raise ToolError(_("DocType {0} is not available to Claude").format(v))
+	return filters
+
+
+def run_report(args):
+	from frappe.desk.query_report import get_column_as_dict, run
+
+	report_name = canonical_name("Report", args["report_name"])
+	if not report_name:
+		raise ToolError(_("Report {0} not found").format(args["report_name"]))
+	report = frappe.db.get_value(
+		"Report",
+		report_name,
+		["name", "ref_doctype", "report_type", "disabled", "prepared_report"],
+		as_dict=True,
+	)
+	if report.disabled:
+		raise ToolError(_("Report {0} is disabled").format(report_name))
+	if report.report_type == "Report Builder":
+		raise ToolError(
+			_("{0} is a Report Builder report; use search_documents on {1}").format(
+				report_name, report.ref_doctype
+			)
+		)
+	if error := _report_allowed(report):
+		raise ToolError(error)
+
+	filters = _check_report_filters(args.get("filters"))
+	limit = clamp_limit(args.get("limit"))
+
+	# a Custom Report's saved filters replace the given ones unless are_default_filters is False
+	result = (
+		run(
+			report_name,
+			filters=json.dumps(filters),
+			ignore_prepared_report=True,
+			are_default_filters=args.get("filters") is None,
+		)
+		or {}
+	)
+	columns = [get_column_as_dict(c) for c in result.get("columns") or []]
+	column_names = [c.get("fieldname") for c in columns]
+	data = result.get("result") or []
+
+	rows = []
+	for row in data[:limit]:
+		if isinstance(row, list | tuple):
+			row = dict(zip(column_names, row, strict=False))
+		if isinstance(row, dict):
+			rows.append({name: row.get(name) for name in column_names})
+
+	return _jsonable(
+		{
+			"report_name": report_name,
+			"columns": [
+				{"fieldname": c.get("fieldname"), "label": c.get("label"), "fieldtype": c.get("fieldtype")}
+				for c in columns
+			],
+			"rows": rows,
+			"total_rows": len(data),
+			"limit": limit,
+		}
+	)
+
+
+# ---------------------------------------------------------------- registry
+
+_FILTERS_SCHEMA = {
+	"description": (
+		"Either an object {fieldname: value | [operator, value]} or a list of "
+		"[fieldname, operator, value]. Operators: =, !=, >, <, >=, <=, like, not like, "
+		"in, not in, between, is ('set' / 'not set')."
+	),
+	"type": ["object", "array"],
+}
+_LIMIT_SCHEMA = {"type": "integer", "minimum": 1, "description": "Max rows (capped by MCP Settings)"}
+_SEARCH_SCHEMA = {"type": "string", "description": "Case-insensitive substring of the name"}
+_MODULE_SCHEMA = {"type": "string", "description": "Exact module name"}
+_DOCTYPE_SCHEMA = {"type": "string", "description": "DocType name, e.g. 'Sales Invoice'"}
+
+
+def _schema(properties, required=()):
+	return {
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"properties": properties,
+		"required": list(required),
+		"additionalProperties": False,
+	}
+
+
+TOOLS = {
+	"list_doctypes": {
+		"func": list_doctypes,
+		"description": "List DocTypes (record types) you can read. Use to discover what data exists.",
+		"inputSchema": _schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA}),
+	},
+	"describe_doctype": {
+		"func": describe_doctype,
+		"description": "Describe a DocType: its fields (name, label, type, options) and child tables.",
+		"inputSchema": _schema({"doctype": _DOCTYPE_SCHEMA}, ["doctype"]),
+	},
+	"search_documents": {
+		"func": search_documents,
+		"description": (
+			"Search records of a DocType with optional filters, fields, ordering and paging. "
+			"Fields must be plain fieldnames of the DocType (see describe_doctype)."
+		),
+		"inputSchema": _schema(
+			{
+				"doctype": _DOCTYPE_SCHEMA,
+				"filters": _FILTERS_SCHEMA,
+				"fields": {"type": "array", "items": {"type": "string"}},
+				"order_by": {"type": "string", "description": "'<fieldname> asc' or '<fieldname> desc'"},
+				"limit": _LIMIT_SCHEMA,
+				"start": {"type": "integer", "minimum": 0},
+			},
+			["doctype"],
+		),
+	},
+	"get_document": {
+		"func": get_document,
+		"description": "Fetch one full record (including child tables) by DocType and name.",
+		"inputSchema": _schema({"doctype": _DOCTYPE_SCHEMA, "name": {"type": "string"}}, ["doctype", "name"]),
+	},
+	"count_documents": {
+		"func": count_documents,
+		"description": "Count records of a DocType matching optional filters.",
+		"inputSchema": _schema({"doctype": _DOCTYPE_SCHEMA, "filters": _FILTERS_SCHEMA}, ["doctype"]),
+	},
+	"aggregate": {
+		"func": aggregate,
+		"description": (
+			"Compute sum/avg/min/max/count over a DocType, optionally grouped by one field. "
+			"Result columns are named '<function>_<field>' (e.g. sum_grand_total, count_name)."
+		),
+		"inputSchema": _schema(
+			{
+				"doctype": _DOCTYPE_SCHEMA,
+				"metrics": {
+					"type": "array",
+					"minItems": 1,
+					"maxItems": 10,
+					"items": {
+						"type": "object",
+						"properties": {
+							"function": {"enum": list(AGGREGATE_FUNCTIONS)},
+							"field": {"type": "string"},
+						},
+						"required": ["function", "field"],
+						"additionalProperties": False,
+					},
+				},
+				"group_by": {"type": "string"},
+				"filters": _FILTERS_SCHEMA,
+				"order_by": {
+					"type": "string",
+					"description": "'<group_by field or metric alias> asc|desc'",
+				},
+				"limit": _LIMIT_SCHEMA,
+			},
+			["doctype", "metrics"],
+		),
+	},
+	"list_reports": {
+		"func": list_reports,
+		"description": "List reports you are allowed to run.",
+		"inputSchema": _schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA}),
+	},
+	"run_report": {
+		"func": run_report,
+		"description": "Run a Query or Script report with filters and return columns plus the first rows.",
+		"inputSchema": _schema(
+			{
+				"report_name": {"type": "string"},
+				"filters": {"type": "object", "description": "Report filter values by filter fieldname"},
+				"limit": _LIMIT_SCHEMA,
+			},
+			["report_name"],
+		),
+	},
+}
+
+
+_JSON_TYPES = {
+	"string": lambda v: isinstance(v, str),
+	"integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+	"object": lambda v: isinstance(v, dict),
+	"array": lambda v: isinstance(v, list),
+}
+
+
+def _check_types(schema, args):
+	for key, value in args.items():
+		if value is None:
+			continue
+		expected = schema["properties"][key].get("type")
+		if not expected:
+			continue
+		types = expected if isinstance(expected, list) else [expected]
+		if not any(_JSON_TYPES[t](value) for t in types):
+			raise ToolError(_("Argument {0} must be of type {1}").format(key, " or ".join(types)))
+
+
+def call_tool(name, args):
+	"""Validate arguments against the tool schema and run it.
+
+	Every failure surfaces as ToolError with a client-safe message; unexpected exceptions are
+	logged to Error Log and never leak tracebacks.
+	"""
+	spec = TOOLS.get(name) if isinstance(name, str) else None
+	if not spec:
+		raise ToolError(_("Unknown tool: {0}").format(name))
+	if args is None:
+		args = {}
+	if not isinstance(args, dict):
+		raise ToolError(_("Tool arguments must be an object"))
+
+	schema = spec["inputSchema"]
+	unexpected = set(args) - set(schema["properties"])
+	if unexpected:
+		raise ToolError(_("Unexpected argument(s): {0}").format(", ".join(sorted(unexpected))))
+	missing = [key for key in schema["required"] if args.get(key) in (None, "")]
+	if missing:
+		raise ToolError(_("Missing required argument(s): {0}").format(", ".join(missing)))
+	_check_types(schema, args)
+
+	try:
+		return spec["func"](args)
+	except ToolError:
+		frappe.clear_messages()
+		raise
+	except frappe.PermissionError:
+		frappe.clear_messages()
+		raise ToolError(_("No permission")) from None
+	except frappe.DoesNotExistError as e:
+		frappe.clear_messages()
+		raise ToolError(_("Not found: {0}").format(_clean(e))) from None
+	except frappe.ValidationError as e:
+		frappe.clear_messages()
+		raise ToolError(_clean(e) or _("Invalid request")) from None
+	except Exception:
+		frappe.clear_messages()
+		frappe.log_error(title="frappe_mcp tool error")
+		raise ToolError(_("Internal error while running {0}").format(name)) from None
+
+
+def _clean(exc):
+	from frappe.utils import strip_html
+
+	return strip_html(str(exc)).strip()

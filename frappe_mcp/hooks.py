@@ -1,7 +1,9 @@
 app_name = "frappe_mcp"
-app_title = "Frappe Mcp"
+app_title = "Frappe MCP"
 app_publisher = "sammish"
-app_description = "frappe_mcp"
+app_description = (
+	"Read-only MCP connector so Claude can query Frappe / ERPNext with each user's own permissions"
+)
 app_email = "sammish.thundiyil@gmail.com"
 app_license = "mit"
 
@@ -15,7 +17,7 @@ app_license = "mit"
 # 	{
 # 		"name": "frappe_mcp",
 # 		"logo": "/assets/frappe_mcp/logo.png",
-# 		"title": "Frappe Mcp",
+# 		"title": "Frappe MCP",
 # 		"route": "/frappe_mcp",
 # 		"has_permission": "frappe_mcp.api.permission.has_app_permission"
 # 	}
@@ -83,7 +85,8 @@ app_license = "mit"
 # ------------
 
 # before_install = "frappe_mcp.install.before_install"
-# after_install = "frappe_mcp.install.after_install"
+after_install = "frappe_mcp.install.after_install"
+after_migrate = "frappe_mcp.install.after_migrate"
 
 # Uninstallation
 # ------------
@@ -238,12 +241,35 @@ app_license = "mit"
 # Automatically update python controller files with type annotations for this app.
 # export_python_type_annotations = True
 
-# default_log_clearing_doctypes = {
-# 	"Logging DocType Name": 30  # days to retain logs
-# }
+# audit log retention, registered in Log Settings (days)
+default_log_clearing_doctypes = {
+	"MCP Request Log": 30,
+}
 
 # Translation
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
 
+
+# MCP connector OAuth discovery
+# ------------------------------
+# Same mechanism Frappe uses for /.well-known/openid-configuration (frappe/hooks.py).
+
+website_redirects = [
+	{
+		"source": "/.well-known/oauth-protected-resource",
+		"target": "/api/method/frappe_mcp.oauth.protected_resource",
+	},
+	{
+		"source": "/.well-known/oauth-protected-resource/api/method/frappe_mcp.api.mcp",
+		"target": "/api/method/frappe_mcp.oauth.protected_resource",
+	},
+	{
+		"source": "/.well-known/oauth-authorization-server",
+		"target": "/api/method/frappe_mcp.oauth.authorization_server",
+	},
+]
+
+# adds WWW-Authenticate to 401s Frappe raises on the MCP endpoint before it runs
+after_request = ["frappe_mcp.oauth.after_request"]

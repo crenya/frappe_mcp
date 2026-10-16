@@ -1,0 +1,85 @@
+{
+ "issingle": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "share": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1"
+  },
+  {
+   "fieldname": "max_rows",
+   "fieldtype": "Int",
+   "label": "Max Rows",
+   "default": "200",
+   "description": "Maximum rows returned per tool call (hard cap 1000)."
+  },
+  {
+   "fieldname": "log_requests",
+   "fieldtype": "Check",
+   "label": "Log Requests",
+   "default": "1"
+  },
+  {
+   "fieldname": "allowed_roles",
+   "fieldtype": "Table",
+   "label": "Allowed Roles",
+   "options": "MCP Allowed Role",
+   "description": "Leave empty to allow any desk user."
+  },
+  {
+   "fieldname": "blocked_doctypes",
+   "fieldtype": "Table",
+   "label": "Blocked DocTypes",
+   "options": "MCP Blocked DocType"
+  },
+  {
+   "fieldname": "allowed_redirect_uris",
+   "fieldtype": "Small Text",
+   "label": "Allowed Redirect URIs",
+   "description": "One per line."
+  },
+  {
+   "fieldname": "seeded_blocked_defaults",
+   "fieldtype": "Small Text",
+   "label": "Seeded Blocked Defaults",
+   "hidden": 1,
+   "read_only": 1,
+   "description": "Default blocked DocTypes already added once (one per line). Removed entries are not re-added."
+  }
+ ],
+ "doctype": "DocType",
+ "module": "Frappe Mcp",
+ "name": "MCP Settings",
+ "owner": "Administrator",
+ "engine": "InnoDB",
+ "actions": [],
+ "links": [],
+ "creation": "2026-10-16 10:00:00.000000",
+ "modified": "2026-10-16 18:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "field_order": [
+  "enabled",
+  "max_rows",
+  "log_requests",
+  "allowed_roles",
+  "blocked_doctypes",
+  "allowed_redirect_uris",
+  "seeded_blocked_defaults"
+ ]
+}

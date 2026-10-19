@@ -68,21 +68,25 @@ def _insert(**fields):
 	frappe.get_doc({"doctype": "MCP Request Log", **fields}).insert(ignore_permissions=True)
 
 
-def insert_log(**fields) -> None:
-	"""Insert an MCP Request Log row under a savepoint. Never raises; leaves frappe.message_log untouched."""
+def insert_log(**fields) -> bool:
+	"""Insert an MCP Request Log row under a savepoint and return whether it was stored.
+
+	Never raises; leaves frappe.message_log untouched."""
 	messages = list(frappe.local.message_log)
 	try:
 		frappe.db.savepoint("frappe_mcp_log")
 	except Exception:
-		return
+		return False
 	try:
 		_insert(**fields)
+		return True
 	except Exception:
 		try:
 			frappe.db.rollback(save_point="frappe_mcp_log")
 		except Exception:
 			pass
 		_log_failure()
+		return False
 	finally:
 		frappe.local.message_log = messages
 
@@ -93,9 +97,8 @@ def log_write(tool, doctype, name, method, args, result, status, error=None) -> 
 	Callers that log a failure must first roll back the tool's changes (or have wrapped the tool
 	work in a savepoint and rolled back to it) and only then call this, so the log row survives.
 	"""
-	# tells the endpoint this call already has its log row
-	frappe.flags.frappe_mcp_write_logged = True
-	insert_log(
+	# tells the endpoint this call already has its log row (else it writes the generic one)
+	frappe.flags.frappe_mcp_write_logged = insert_log(
 		user=frappe.session.user,
 		method="tools/call",
 		tool=tool,

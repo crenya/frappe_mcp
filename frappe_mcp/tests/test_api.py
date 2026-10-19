@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -308,6 +309,38 @@ class TestMCPEndpoint(FrappeTestCase):
 				},
 			)
 		)
+		self.assertFalse(body["result"]["isError"], body)
+		self.assertEqual(frappe.db.count("MCP Request Log", {"tool": "create_document"}), before + 1)
+
+	def test_write_call_falls_back_to_generic_log(self):
+		# if the detailed write row cannot be stored, the endpoint still writes its generic row
+		self._set_settings(log_requests=1)
+		settings = frappe.get_single("MCP Settings")
+		orig = settings.allow_write
+		settings.allow_write = 1
+		settings.save()
+		self.addCleanup(self._set_allow_write, orig)
+		real_insert = audit._insert
+
+		def failing_detailed_row(**fields):
+			if fields.get("reference_doctype"):
+				raise frappe.ValidationError("log table unavailable")
+			return real_insert(**fields)
+
+		before = frappe.db.count("MCP Request Log", {"tool": "create_document"})
+		with (
+			patch.object(audit, "_insert", side_effect=failing_detailed_row),
+			patch.object(audit, "_log_failure"),
+		):
+			body = _json(
+				_rpc(
+					"tools/call",
+					{
+						"name": "create_document",
+						"arguments": {"doctype": "ToDo", "values": {"description": "_mcp log fallback"}},
+					},
+				)
+			)
 		self.assertFalse(body["result"]["isError"], body)
 		self.assertEqual(frappe.db.count("MCP Request Log", {"tool": "create_document"}), before + 1)
 

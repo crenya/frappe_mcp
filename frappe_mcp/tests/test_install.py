@@ -106,3 +106,33 @@ class TestInstall(FrappeTestCase):
 			ensure_defaults()
 		self.assertNotIn("No Such DocType Xyz", _blocked())
 		self.assertNotIn("No Such DocType Xyz", self._seeded())
+
+	def test_narrow_email_block_patch(self):
+		from frappe_mcp.patches import narrow_email_block
+
+		doc = frappe.get_doc("MCP Settings")
+		orig = (doc.blocked_methods, doc.seeded_blocked_methods)
+		self.addCleanup(self._restore_methods, *orig)
+		# a v0.2.0 install: broad block seeded by us
+		doc.blocked_methods = "frappe.client.*\nfrappe.email.*"
+		doc.seeded_blocked_methods = "frappe.client.*\nfrappe.email.*"
+		doc.save()
+		narrow_email_block.execute()
+		ensure_defaults()
+		methods = frappe.get_doc("MCP Settings").blocked_methods.splitlines()
+		self.assertNotIn("frappe.email.*", methods)
+		self.assertIn("frappe.email.doctype.email_queue.*", methods)
+		# an admin-added broad block is kept
+		doc = frappe.get_doc("MCP Settings")
+		doc.blocked_methods += "\nfrappe.email.*"
+		doc.seeded_blocked_methods = doc.seeded_blocked_methods.replace("frappe.email.*", "")
+		doc.save()
+		narrow_email_block.execute()
+		self.assertIn("frappe.email.*", frappe.get_doc("MCP Settings").blocked_methods.splitlines())
+
+	def _restore_methods(self, blocked, seeded):
+		doc = frappe.get_doc("MCP Settings")
+		doc.blocked_methods = blocked
+		doc.seeded_blocked_methods = seeded
+		doc.save()
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")

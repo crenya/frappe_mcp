@@ -104,7 +104,13 @@ DEFAULT_BLOCKED_METHODS = [
 	"frappe.integrations.doctype.dropbox_settings.*",
 	"frappe.integrations.doctype.google_drive.*",
 	"frappe.core.doctype.communication.email.make",
-	"frappe.email.*",
+	# outgoing email, mailbox actions and email accounts; templates, groups and contact lookups stay usable
+	"frappe.email.inbox.*",
+	"frappe.email.queue.*",
+	"frappe.email.doctype.email_queue.*",
+	"frappe.email.doctype.email_account.*",
+	"frappe.email.doctype.auto_email_report.*",
+	"frappe.email.doctype.newsletter.*",
 ]
 
 DEFAULT_REDIRECT_URIS = [

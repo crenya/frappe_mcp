@@ -22,9 +22,8 @@ class TestActions(FrappeTestCase):
 		settings = frappe.get_doc("MCP Settings")
 		orig = (settings.allow_write, settings.blocked_methods)
 		self.addCleanup(self._settings, allow_write=orig[0], blocked_methods=orig[1])
-		# the test fixtures live in frappe_mcp.*, and the Email Group actions used below in
-		# frappe.email.*: the defaults block both
-		methods = [m for m in DEFAULT_BLOCKED_METHODS if m not in ("frappe_mcp.*", "frappe.email.*")]
+		# the test fixtures live in frappe_mcp.*, which the defaults block
+		methods = [m for m in DEFAULT_BLOCKED_METHODS if m != "frappe_mcp.*"]
 		self._settings(allow_write=1, blocked_methods="\n".join(methods))
 
 	def _settings(self, **values):

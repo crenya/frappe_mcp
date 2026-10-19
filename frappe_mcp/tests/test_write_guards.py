@@ -251,8 +251,17 @@ class TestWriteGuards(FrappeTestCase):
 			"frappe.integrations.doctype.google_drive.google_drive.take_backup",
 			"frappe.core.doctype.communication.email.make",
 			"frappe.email.inbox.create_email_flag_queue",
+			"frappe.email.doctype.email_queue.email_queue.send_now",
+			"frappe.email.doctype.newsletter.newsletter.confirm_subscription",
+			"frappe.email.doctype.auto_email_report.auto_email_report.send_now",
 		):
 			self.assertTrue(is_method_blocked(m), m)
+		for m in (
+			"frappe.email.doctype.email_template.email_template.get_email_template",
+			"frappe.email.doctype.email_group.email_group.add_subscribers",
+			"frappe.email.get_contact_list",
+		):
+			self.assertFalse(is_method_blocked(m), m)
 		self.assertFalse(is_method_blocked("frappe.model.mapper.make_mapped_doc"))
 		self.assertFalse(is_method_blocked("frappe.model.workflow.apply_workflow"))
 

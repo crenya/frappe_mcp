@@ -1,0 +1,130 @@
+{
+ "autoname": "hash",
+ "track_changes": 0,
+ "in_create": 1,
+ "read_only": 1,
+ "title_field": "agent",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "delete": 1,
+   "report": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "agent",
+   "fieldtype": "Link",
+   "label": "Agent",
+   "options": "MCP Agent",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Running\nSuccess\nStopped\nError",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "run_as",
+   "fieldtype": "Link",
+   "label": "Run As",
+   "options": "User"
+  },
+  {
+   "fieldname": "model",
+   "fieldtype": "Data",
+   "label": "Model"
+  },
+  {
+   "fieldname": "column_break_stats",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "started",
+   "fieldtype": "Datetime",
+   "label": "Started",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "duration_seconds",
+   "fieldtype": "Float",
+   "label": "Duration (s)"
+  },
+  {
+   "fieldname": "steps",
+   "fieldtype": "Int",
+   "label": "Model Calls"
+  },
+  {
+   "fieldname": "tool_call_count",
+   "fieldtype": "Int",
+   "label": "Tool Calls"
+  },
+  {
+   "fieldname": "input_tokens",
+   "fieldtype": "Int",
+   "label": "Input Tokens"
+  },
+  {
+   "fieldname": "output_tokens",
+   "fieldtype": "Int",
+   "label": "Output Tokens"
+  },
+  {
+   "fieldname": "report_section",
+   "fieldtype": "Section Break",
+   "label": "Report"
+  },
+  {
+   "fieldname": "output",
+   "fieldtype": "Markdown Editor",
+   "label": "Report"
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Small Text",
+   "label": "Error"
+  },
+  {
+   "fieldname": "tool_calls",
+   "fieldtype": "Code",
+   "label": "Tool Calls",
+   "options": "JSON"
+  }
+ ],
+ "doctype": "DocType",
+ "module": "Frappe Mcp",
+ "name": "MCP Agent Run",
+ "owner": "Administrator",
+ "engine": "InnoDB",
+ "actions": [],
+ "links": [],
+ "creation": "2026-10-28 12:00:00.000000",
+ "modified": "2026-10-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "field_order": [
+  "agent",
+  "status",
+  "run_as",
+  "model",
+  "column_break_stats",
+  "started",
+  "duration_seconds",
+  "steps",
+  "tool_call_count",
+  "input_tokens",
+  "output_tokens",
+  "report_section",
+  "output",
+  "error",
+  "tool_calls"
+ ]
+}

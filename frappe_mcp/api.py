@@ -14,11 +14,11 @@ from frappe import _
 from werkzeug.wrappers import Response
 
 import frappe_mcp
-from frappe_mcp import audit
+from frappe_mcp import audit, playbooks
 from frappe_mcp.guards import ToolError
 from frappe_mcp.oauth import www_authenticate_header
 from frappe_mcp.settings import get_settings
-from frappe_mcp.tools import TOOLS, call_tool
+from frappe_mcp.tools import TOOLS, available_tools, call_tool
 from frappe_mcp.utils import RETRY_HINT
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
@@ -38,7 +38,9 @@ INSTRUCTIONS = (
 	"cancel, amend and delete documents; every change is real, audited and shown on the "
 	"document's timeline, so confirm the intent before posting or cancelling. Call "
 	"describe_doctype (and get_new_document_defaults before creating) on a DocType you are not "
-	"familiar with, and use list_doctypes / list_reports to discover what is available. " + RETRY_HINT
+	"familiar with, and use list_doctypes / list_reports to discover what is available. For "
+	"recurring business tasks (collections, supplier follow-up, customer reviews, leave planning), "
+	"call list_playbooks and follow the matching playbook's company rules. " + RETRY_HINT
 )
 
 
@@ -142,7 +144,7 @@ def _dispatch(settings, user, msg_id, method, params):
 			msg_id,
 			{
 				"protocolVersion": version,
-				"capabilities": {"tools": {"listChanged": False}},
+				"capabilities": {"tools": {"listChanged": False}, "prompts": {"listChanged": False}},
 				"serverInfo": {"name": "frappe_mcp", "version": frappe_mcp.__version__},
 				"instructions": INSTRUCTIONS,
 			},
@@ -152,7 +154,18 @@ def _dispatch(settings, user, msg_id, method, params):
 		return _result(msg_id, {})
 
 	if method == "tools/list":
-		return _result(msg_id, {"tools": [_tool_definition(name, spec) for name, spec in TOOLS.items()]})
+		return _result(
+			msg_id, {"tools": [_tool_definition(name, spec) for name, spec in available_tools().items()]}
+		)
+
+	if method == "prompts/list":
+		return _result(msg_id, {"prompts": playbooks.prompt_definitions()})
+
+	if method == "prompts/get":
+		try:
+			return _result(msg_id, playbooks.get_prompt(params.get("name"), params.get("arguments")))
+		except ToolError as e:
+			return _error(msg_id, INVALID_PARAMS, str(e))
 
 	if method == "tools/call":
 		return _tools_call(settings, user, msg_id, params)

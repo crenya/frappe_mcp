@@ -7,3 +7,4 @@
 frappe_mcp.patches.narrow_email_block
 frappe_mcp.patches.enable_loopback_redirects
 frappe_mcp.patches.enable_mcp_tags
+frappe_mcp.patches.remove_agent_ai_settings

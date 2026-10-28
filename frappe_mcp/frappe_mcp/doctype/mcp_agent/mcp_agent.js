@@ -4,10 +4,8 @@
 frappe.ui.form.on("MCP Agent", {
 	refresh(frm) {
 		if (frm.is_new()) return;
-		frm.add_custom_button(__("Run Now"), () =>
-			frappe
-				.call({ method: "frappe_mcp.agents.run_now", args: { name: frm.doc.name } })
-				.then((r) => frappe.show_alert({ message: r.message, indicator: "blue" }))
+		frm.add_custom_button(__("Copy Prompt"), () =>
+			frappe.utils.copy_to_clipboard(frm.doc.client_prompt || "")
 		);
 	},
 });

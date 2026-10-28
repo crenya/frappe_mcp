@@ -13,6 +13,7 @@ from frappe.permissions import get_doctypes_with_read
 
 from frappe_mcp import safety
 from frappe_mcp.actions import ACTION_TOOLS
+from frappe_mcp.agent_tasks import AGENT_TASK_TOOLS
 from frappe_mcp.attachments import ATTACHMENT_TOOLS
 from frappe_mcp.business_tools import BUSINESS_TOOLS
 from frappe_mcp.buying_tools import BUYING_TOOLS
@@ -503,6 +504,7 @@ TOOLS.update(BUYING_TOOLS)
 TOOLS.update(SUPPORT_TOOLS)
 TOOLS.update(ATTACHMENT_TOOLS)
 TOOLS.update(PLAYBOOK_TOOLS)
+TOOLS.update(AGENT_TASK_TOOLS)
 
 
 def is_available(spec):

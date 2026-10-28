@@ -21,7 +21,7 @@ from frappe_mcp.settings import get_settings
 from frappe_mcp.tools import TOOLS, available_tools, call_tool
 from frappe_mcp.utils import RETRY_HINT
 
-SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
 
 PARSE_ERROR = -32700

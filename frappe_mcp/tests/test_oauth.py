@@ -165,6 +165,7 @@ class TestDynamicClientRegistration(FrappeTestCase):
 		settings = frappe.get_single("MCP Settings")
 		settings.enabled = 1
 		settings.allowed_redirect_uris = "\n".join(DEFAULT_REDIRECT_URIS)
+		settings.allow_loopback_redirects = 1
 		settings.save(ignore_permissions=True)  # rolled back in tearDown
 		frappe.clear_document_cache("MCP Settings", "MCP Settings")
 		frappe.set_user("Guest")  # resets form_dict: set the request identity afterwards
@@ -252,6 +253,44 @@ class TestDynamicClientRegistration(FrappeTestCase):
 		self.assertEqual(_json(res)["error"], "invalid_redirect_uri")
 		self.assertNotIn("evil.example.com", res.get_data(as_text=True))
 		self.assertEqual(frappe.db.count("OAuth Client"), before)
+
+	def test_loopback_redirects_any_port(self):
+		uris = [
+			"http://127.0.0.1:53682/callback",
+			"http://localhost:3334/oauth/callback",
+			"http://[::1]:8080/cb",
+			"http://127.0.0.1/callback",
+		]
+		res = _register({"client_name": "Cursor", "redirect_uris": uris})
+		self.assertEqual(res.status_code, 201)
+		frappe.set_user("Administrator")
+		client = frappe.get_doc("OAuth Client", _json(res)["client_id"])
+		self.assertEqual(client.default_redirect_uri, uris[0])
+
+	def test_loopback_lookalikes_rejected(self):
+		for uri in (
+			"https://127.0.0.1:53682/callback",  # RFC 8252 loopback is plain http
+			"http://127.0.0.1.evil.example.com/callback",
+			"http://localhost@evil.example.com/callback",
+			"http://user@127.0.0.1/callback",
+			"http://localhost:99999/callback",
+			"http://localhost/callback#frag",
+			"http://evil.example.com/callback",
+		):
+			res = _register({"redirect_uris": [uri]})
+			self.assertEqual(res.status_code, 400, uri)
+			self.assertEqual(_json(res)["error"], "invalid_redirect_uri", uri)
+
+	def test_loopback_redirects_can_be_disabled(self):
+		frappe.set_user("Administrator")
+		frappe.db.set_single_value("MCP Settings", "allow_loopback_redirects", 0)
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		frappe.set_user("Guest")
+		self._use_ip(_random_ip())
+		res = _register({"redirect_uris": ["http://127.0.0.1:53682/callback"]})
+		self.assertEqual(res.status_code, 400)
+		# explicitly allow-listed entries (e.g. custom schemes) still work
+		self.assertEqual(_register({"redirect_uris": [CALLBACK]}).status_code, 201)
 
 	def test_missing_or_bad_redirect_400(self):
 		for body in ({}, {"redirect_uris": []}, {"redirect_uris": CALLBACK}, {"redirect_uris": [None]}):

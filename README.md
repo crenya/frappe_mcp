@@ -35,7 +35,8 @@ Open **MCP Settings**:
 - **Log requests**: write an **MCP Request Log** row for every tool call and every denied request (see Audit log).
 - **Allowed roles**: only users with one of these roles can use the connector. Left empty, every System (desk) user can use it and website users get 403. Restrict it to the roles you trust.
 - **Blocked doctypes**: never readable through MCP, whatever the user's permissions. On install this list is filled with defaults (users and roles, OAuth and token doctypes, logs, email queue, webhooks and integration settings, Version, Deleted Document, DocShare, payroll and bank doctypes when ERPNext/HRMS is installed, and so on). Review it for your site. Each default is added once, the first time its DocType exists on the site: defaults added in later versions, or belonging to apps you install later, are added on the next `bench migrate`. A default you remove stays removed, and an emptied list stays empty.
-- **Allowed redirect URIs**: OAuth redirect allowlist for dynamic registration. Defaults to the claude.ai and claude.com callbacks.
+- **Allowed redirect URIs**: OAuth redirect allowlist for dynamic registration. Defaults to the claude.ai and claude.com callbacks. Add a client's custom-scheme callback here (for example `cursor://...` or `vscode://...`) if it does not use a loopback callback.
+- **Allow desktop clients (loopback redirects)**: also accept `http://127.0.0.1`, `http://localhost` and `http://[::1]` callbacks on any port and path (RFC 8252). Desktop MCP clients such as Claude Code, Cursor and VS Code use these. On by default.
 
 Open **OAuth Provider Settings** and set **Skip Authorization** to **Force**. With "Auto" the consent screen is skipped and any client is silently authorised for a logged-in user. "Force" shows the Allow/Deny screen every time.
 
@@ -46,6 +47,13 @@ Open **OAuth Provider Settings** and set **Skip Authorization** to **Force**. Wi
 3. Click Connect, sign in with your ERPNext login, then click Allow.
 
 Fallback if dynamic registration fails: create an **OAuth Client** manually (grant type Authorization Code, response type Code, scopes `all openid`, redirect URIs `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`, skip authorization off), then enter its Client ID and Client Secret under Advanced settings when adding the connector.
+
+## Connect from other MCP clients
+
+Any MCP client that supports Streamable HTTP can use the same URL, `https://<site>/api/method/frappe_mcp.api.mcp`.
+
+- **OAuth** (Claude Code, Cursor, VS Code and other desktop clients): add the URL as an HTTP server and sign in when the client opens the browser. A "401" from a client's "test connection" button before you sign in is expected: it is the challenge that starts the sign-in.
+- **API key** (clients without OAuth support): in ERPNext, open your User, generate API keys under API Access, then add the header `Authorization: token <api_key>:<api_secret>` to the server in the client. The key acts as that user, with the same Allowed Roles and permission checks.
 
 ## Tools
 

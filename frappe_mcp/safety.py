@@ -35,8 +35,7 @@ def active() -> bool:
 
 
 def drafts_only() -> bool:
-	# scheduled agents never post, whatever Write Mode says
-	return bool(frappe.flags.frappe_mcp_agent_run) or get_settings().get("write_mode") == DRAFTS_ONLY
+	return get_settings().get("write_mode") == DRAFTS_ONLY
 
 
 def before_submit(doc, method=None):

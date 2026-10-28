@@ -50,9 +50,16 @@ Fallback if dynamic registration fails: create an **OAuth Client** manually (gra
 
 ## Connect from other MCP clients
 
-Any MCP client that supports Streamable HTTP can use the same URL, `https://<site>/api/method/frappe_mcp.api.mcp`. Sign in with OAuth when the client supports it. Otherwise use an API key: in ERPNext, open your User, generate keys under API Access, and send the header `Authorization: token <api_key>:<api_secret>`. The key acts as that user, with the same Allowed Roles and permission checks.
+The connector is a standard remote MCP server (Streamable HTTP, protocol versions 2025-03-26 to 2025-11-25) with standard MCP sign-in (OAuth 2.1 with PKCE, discovery and dynamic client registration). Any MCP client works with the same URL, `https://<site>/api/method/frappe_mcp.api.mcp`:
 
-A "401" from a client's "test connection" button before you sign in is expected: it is the challenge that starts the sign-in.
+| Client supports | How to connect |
+|---|---|
+| Remote MCP with OAuth (claude.ai, Claude Desktop, Claude Code, Codex, Cursor, VS Code and most current desktop apps) | Add the URL, sign in with your ERPNext login, click Allow. Desktop apps that receive the sign-in on `http://127.0.0.1:<port>` / `localhost` work out of the box (**Allow Desktop Clients**); an app with its own callback such as `myapp://oauth/callback` needs that exact URI in **Allowed Redirect URIs** (look for `redirect_uri=` in the address bar of the ERPNext sign-in page it opens). |
+| Remote MCP with custom headers, no OAuth | API key header: `Authorization: token <api_key>:<api_secret>` (keys from your User, API Access). |
+| Remote MCP but no dynamic client registration | Create an **OAuth Client** in ERPNext with the client's redirect URI (as in the claude.ai fallback above) and enter its Client ID / Secret in the client. |
+| Local (stdio) servers only | Bridge with an MCP stdio-to-HTTP proxy, e.g. `npx -y mcp-remote https://<site>/api/method/frappe_mcp.api.mcp` (third-party package; it handles the OAuth sign-in, or pass `--header "Authorization: token <key>:<secret>"`). |
+
+Sign-in is per user: everyone connects as themselves and sees only what their ERPNext permissions allow. A "401" from a client's "test connection" button before you sign in is expected: it is the challenge that starts the sign-in.
 
 **Claude Code**
 
@@ -114,8 +121,9 @@ url = "https://<site>/api/method/frappe_mcp.api.mcp"
 | `support_queue` | Open helpdesk tickets (Frappe Helpdesk HD Ticket, else ERPNext Issue): SLA breached / at risk, unassigned, awaiting first response |
 | `list_attachments` / `read_attachment` | Files attached to a document; reads PDF text (scanned PDFs as page images), images, XLSX, CSV and text |
 | `list_playbooks` / `get_playbook` | The department playbooks below, for clients that only support tools |
+| `get_agent_task` / `save_agent_report` | For agents that run in your AI client: fetch the scheduled task, then store and email the report |
 
-Every tool only reads except `create_document`, `update_document`, `submit_document`, `cancel_document`, `amend_document`, `delete_document` and `run_action`. Those are write tools: they are refused unless **Allow Write** is ticked, and claude.ai asks the user before running them (they are marked as non-read-only and destructive).
+Every tool only reads except `create_document`, `update_document`, `submit_document`, `cancel_document`, `amend_document`, `delete_document` and `run_action` (and `save_agent_report`, which only stores a report). The document tools and `run_action` are write tools: they are refused unless **Allow Write** is ticked, and claude.ai asks the user before running them (they are marked as non-read-only and destructive).
 
 ## Playbooks
 
@@ -144,15 +152,19 @@ An **MCP Digest** emails a summary on a schedule without any AI model: pick the 
 
 ## Scheduled agents
 
-An **MCP Agent** runs a playbook unattended on a schedule with an AI model on the server, then stores a Markdown report in **MCP Agent Run** and emails it (for example: every Monday the `ar_follow_up` playbook writes the reminder drafts; every morning `helpdesk_triage` reviews the queue).
+An **MCP Agent** is a playbook that runs unattended on a schedule **in your own AI client**, through this connector. The site calls no AI model and needs no API key: the client uses its own plan or key.
 
-1. **MCP Settings > AI Model for Scheduled Agents**: pick the provider and enter the API key.
-   - **Anthropic**: model `claude-opus-5-5` by default (any Claude model ID works), **Effort** `high` by default. Requests use Anthropic's server-side refusal fallback (`fallbacks: "default"`), so a declined request is retried on a suitable model.
-   - **OpenAI-compatible**: any Chat Completions endpoint (OpenAI, Azure OpenAI, Groq, a local Ollama at `http://localhost:11434/v1`, ...) with its model name. Images from `read_attachment` are not passed to these models.
-2. Create an **MCP Agent**: playbook and its arguments (JSON), **Run As** (the agent has exactly that user's permissions and MCP access rules), Daily / Weekly / Monthly, **Email Report To**, and optionally **May Create Drafts** and **Max Steps**.
-3. The daily scheduler queues due agents on the `long` queue; **Run Now** queues one immediately.
+1. Create an **MCP Agent**: playbook and its arguments (JSON), **Run As** (the user the client is signed in as), **Email Report To**, and optionally **May Create Drafts**.
+2. Copy the **Prompt for Your AI Client** (button **Copy Prompt**) into a scheduled task of any MCP client connected to this site as that user.
+3. On each run the client calls `get_agent_task` (the playbook with its arguments and the unattended-run rules), works with the normal tools, then calls `save_agent_report`, which stores the report as an **MCP Agent Run** and emails it.
 
-Safety: without **May Create Drafts** the model only gets read-only tools. With it, it can also create and update drafts (still subject to **Allow Write** and **Write Allowed Roles**), but every submit and cancel during an agent run is refused, whatever **Write Mode** says. Each tool call is checked and logged exactly as for an MCP client; the run record keeps every tool call, token counts and duration. Runs cost API usage on your provider account: start with one agent and a low **Max Steps**.
+Ways to schedule it, for example:
+
+- **Claude**: a scheduled routine in Claude Code (`/schedule`) with this site's connector, using your claude.ai plan.
+- **Command-line clients from cron**, with this server configured in the client: `claude -p "<prompt>" --allowedTools "mcp__erp__*"` or `codex exec "<prompt>"`.
+- **Other MCP harnesses and desktop apps**: add the connector and create a scheduled task with the prompt.
+
+Unattended runs cannot answer approval prompts: allow this connector's tools in the client for that task. Only the agent's **Run As** user can fetch its task or save its report. The rules tell the model not to submit or cancel (and to stay read-only unless **May Create Drafts**), but the client runs outside the site: for a hard guarantee give **Run As** a user whose roles cannot submit, or set **Write Mode** to Drafts Only. Every tool call is checked and logged as for any MCP client.
 
 ## Read guarantees
 

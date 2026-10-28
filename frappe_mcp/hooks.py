@@ -285,5 +285,5 @@ doc_events = {
 }
 
 scheduler_events = {
-	"daily": ["frappe_mcp.digests.send_due_digests", "frappe_mcp.agents.queue_due_agents"],
+	"daily": ["frappe_mcp.digests.send_due_digests"],
 }

@@ -193,9 +193,12 @@ class TestMCPEndpoint(FrappeTestCase):
 
 	def test_initialize_falls_back_to_latest(self):
 		result = _json(_rpc("initialize", {"protocolVersion": "1999-01-01"}))["result"]
-		self.assertEqual(result["protocolVersion"], "2025-06-18")
+		self.assertEqual(result["protocolVersion"], "2025-11-25")
 		result = _json(_rpc("initialize"))["result"]
-		self.assertEqual(result["protocolVersion"], "2025-06-18")
+		self.assertEqual(result["protocolVersion"], "2025-11-25")
+		for version in ("2025-06-18", "2025-03-26"):  # older clients keep their version
+			result = _json(_rpc("initialize", {"protocolVersion": version}))["result"]
+			self.assertEqual(result["protocolVersion"], version)
 
 	def test_ping(self):
 		body = _json(_rpc("ping", id="abc"))
@@ -218,7 +221,8 @@ class TestMCPEndpoint(FrappeTestCase):
 			self.assertIs(
 				tool["annotations"]["readOnlyHint"], TOOLS[tool["name"]]["annotations"]["readOnlyHint"]
 			)
-			self.assertIs(tool["annotations"]["openWorldHint"], False)
+			# only save_agent_report reaches outside the site (it emails the report)
+			self.assertIs(tool["annotations"]["openWorldHint"], tool["name"] == "save_agent_report")
 			self.assertTrue(tool["annotations"]["title"])
 
 	def test_tools_call_success(self):

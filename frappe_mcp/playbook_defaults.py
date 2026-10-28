@@ -105,4 +105,115 @@ Inputs: from = {{ from_date }}; to = {{ to_date }}; department = {{ department }
 Read only: do not approve, reject or change anything.
 """,
 	},
+	{
+		"playbook_name": "supplier_invoice_entry",
+		"title": "Supplier Invoice Entry",
+		"department": "Accounts",
+		"required_doctype": "Purchase Invoice",
+		"description": "Read a supplier invoice (PDF, scan or image) and prepare a draft Purchase Invoice from its Purchase Order, then three-way match it.",
+		"arguments": [
+			{
+				"argument_name": "doctype",
+				"description": "Document the invoice file is attached to, e.g. Purchase Order",
+			},
+			{"argument_name": "name", "description": "That document's ID"},
+		],
+		"instructions": """# Supplier invoice entry
+
+Invoice file attached to: {{ doctype }} {{ name }}. If the user attached the invoice in this chat instead, read it from there.
+
+1. `list_attachments` on that document, then `read_attachment` on the invoice file. Scanned PDFs come back as page images: read them carefully.
+2. Extract: supplier, invoice number, invoice date, due date, currency, each line (description, qty, rate, amount), taxes and grand total. Show them as a table and point out anything unreadable.
+3. Find the Purchase Order: the one the file is attached to, or `search_documents` on Purchase Order for this supplier with docstatus 1 and per_billed < 100. Ask me if more than one fits.
+4. Check for a duplicate: `search_documents` on Purchase Invoice with supplier and bill_no = the invoice number. Stop and tell me if one exists.
+5. Create the draft from the order: `run_action` with method `erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_invoice`, args {"source_name": "<PO>"}, save true, and values bill_no, bill_date, due_date, plus qty/rate per line where the invoice differs (keep the PO lines; drop lines the supplier did not bill).
+6. Run `three_way_match` on the new draft and report each line's issues next to the invoice figures.
+7. Leave it as a draft. Do not submit; tell me what a person should check before posting.
+
+## Company rules
+- (Edit in MCP Playbook: rate tolerance, who approves mismatches, expense accounts for non-PO invoices.)
+""",
+	},
+	{
+		"playbook_name": "supplier_quote_comparison",
+		"title": "Supplier Quote Comparison",
+		"department": "Procurement",
+		"required_doctype": "Supplier Quotation",
+		"description": "Compare the supplier quotations for a Request for Quotation or Material Request and recommend a supplier per item.",
+		"arguments": [
+			{"argument_name": "request_for_quotation", "description": "Request for Quotation ID (optional)"},
+			{"argument_name": "material_request", "description": "Material Request ID (optional)"},
+		],
+		"instructions": """# Supplier quote comparison
+
+Inputs: request for quotation = {{ request_for_quotation }}; material request = {{ material_request }}. Ask for one if both are not specified.
+
+1. `compare_supplier_quotations` with the specified input.
+2. Per item, show a table: supplier, rate, rate in company currency, lead time, valid till; mark the cheapest.
+3. For the two cheapest suppliers, check their record: `overdue_purchase_orders` for that supplier (late deliveries) and recent Purchase Orders.
+4. Recommend one supplier per item (or one for all, when the total is close), weighing price, lead time and delivery record, and say why in one line each.
+5. Do not create purchase orders. If I accept, offer to create the draft Purchase Order from the chosen Supplier Quotation and wait for my confirmation.
+
+## Company rules
+- (Edit in MCP Playbook: preferred suppliers, minimum number of quotes, approval limits.)
+""",
+	},
+	{
+		"playbook_name": "crm_follow_up",
+		"title": "CRM Follow-up",
+		"department": "CRM",
+		"required_doctype": "Opportunity",
+		"description": "Review the lead and opportunity pipeline, find what is stuck or overdue, and draft follow-ups.",
+		"arguments": [
+			{"argument_name": "owner", "description": "Only this salesperson's user ID (optional)"},
+			{
+				"argument_name": "stale_days",
+				"description": "Idle days before an opportunity counts as stale, default 14",
+			},
+		],
+		"instructions": """# CRM follow-up
+
+Inputs: owner = {{ owner }}; stale after = {{ stale_days }} days.
+
+1. `crm_pipeline` with the inputs that are specified.
+2. Summarise the pipeline: open opportunities by stage with amount and weighted amount.
+3. List what needs action, most valuable first:
+   - opportunities past their expected closing date (ask: update the date or mark lost?);
+   - idle opportunities;
+   - leads not contacted yet, oldest first.
+4. For the top 10, look at the latest context (`get_document`; Communication and ToDo for that document if you can read them) and draft a short follow-up email or call note each.
+5. Do not change any record. Offer to update expected closing dates, sales stages or lead status one by one, and wait for my confirmation each time.
+
+## Company rules
+- (Edit in MCP Playbook: follow-up cadence, when to mark an opportunity lost, lead assignment rules.)
+""",
+	},
+	{
+		"playbook_name": "helpdesk_triage",
+		"title": "Helpdesk Triage",
+		"department": "Support",
+		"required_doctype": None,
+		"description": "Triage the open ticket queue: SLA breaches and risks, unassigned tickets and first responses, with draft replies.",
+		"arguments": [
+			{
+				"argument_name": "team",
+				"description": "Helpdesk team, or issue type for ERPNext Issue (optional)",
+			},
+			{"argument_name": "assigned_to", "description": "Only this agent's tickets, user ID (optional)"},
+		],
+		"instructions": """# Helpdesk triage
+
+Inputs: team = {{ team }}; agent = {{ assigned_to }}.
+
+1. `support_queue` with the inputs that are specified. Note which DocType it used (HD Ticket or Issue).
+2. Summarise the queue: open tickets by status and priority.
+3. Work through, in this order: SLA breached, SLA at risk, awaiting first response, unassigned. For each ticket, `get_document` it and read the latest messages (Communication for that ticket, if you can read it).
+4. For each ticket give one line: what the customer needs, suggested priority, suggested team or agent, and the next action.
+5. Draft replies for tickets awaiting a first response, in a friendly and specific tone; put known fixes first. If the same problem shows up in several tickets, say so: it may be an incident.
+6. Do not send replies, reassign, or change any ticket. Offer each change and wait for my confirmation.
+
+## Company rules
+- (Edit in MCP Playbook: SLA targets per priority, escalation path, reply signature, topics that go to which team.)
+""",
+	},
 ]

@@ -107,9 +107,15 @@ url = "https://<site>/api/method/frappe_mcp.api.mcp"
 | `run_action` | Run a whitelisted function or document method, like pressing a button |
 | `receivables_summary` | AR aging by customer and currency (not due, 1-30, 31-60, 61-90, over 90 days) with totals. ERPNext only |
 | `overdue_purchase_orders` | Submitted POs not fully received past their Required By date, with days late per supplier. ERPNext only |
+| `customer_360` | One customer: profile, receivables, 12-month sales vs the year before, orders, quotations, opportunities, last payment. ERPNext only |
+| `crm_pipeline` | Open opportunities by stage, past expected closing and idle ones; open leads by source and not yet contacted. ERPNext only |
+| `compare_supplier_quotations` | Supplier quotations per item for an RFQ, Material Request or item: rates, lead times, cheapest first. ERPNext only |
+| `three_way_match` | A Purchase Invoice line by line against its Purchase Order and Purchase Receipt. ERPNext only |
+| `support_queue` | Open helpdesk tickets (Frappe Helpdesk HD Ticket, else ERPNext Issue): SLA breached / at risk, unassigned, awaiting first response |
+| `list_attachments` / `read_attachment` | Files attached to a document; reads PDF text (scanned PDFs as page images), images, XLSX, CSV and text |
 | `list_playbooks` / `get_playbook` | The department playbooks below, for clients that only support tools |
 
-The first eight tools, `get_new_document_defaults` and `list_actions` only read. The others are write tools: they are refused unless **Allow Write** is ticked, and claude.ai asks the user before running them (they are marked as non-read-only and destructive).
+Every tool only reads except `create_document`, `update_document`, `submit_document`, `cancel_document`, `amend_document`, `delete_document` and `run_action`. Those are write tools: they are refused unless **Allow Write** is ticked, and claude.ai asks the user before running them (they are marked as non-read-only and destructive).
 
 ## Playbooks
 
@@ -121,8 +127,20 @@ The first eight tools, `get_new_document_defaults` and `list_actions` only read.
 | `po_chase` | Procurement | Late purchase orders with pending lines, follow-up emails per supplier |
 | `customer_overview` | Sales | One-page customer view: sales trend, open quotations, what they owe, next actions |
 | `team_leave_overview` | HR | Who is out in a date range, pending leave approvals (HRMS) |
+| `supplier_invoice_entry` | Accounts | Read a supplier invoice PDF or scan, prepare the draft Purchase Invoice from its PO, three-way match it |
+| `supplier_quote_comparison` | Procurement | Compare quotations for an RFQ or Material Request and recommend a supplier per item |
+| `crm_follow_up` | CRM | Pipeline review: overdue and idle opportunities, uncontacted leads, draft follow-ups |
+| `helpdesk_triage` | Support | SLA breaches and risks, unassigned tickets, draft first responses |
 
 Edit the instructions to add your rules (approval limits, tone, who signs, escalation contacts); `{{ argument }}` placeholders are filled from the prompt arguments. **Roles** limits who sees a playbook, and **Required DocType** hides it from users who cannot read that DocType (or when the app is not installed). Playbooks only guide the assistant: every tool call still runs with the user's own permissions and the MCP Settings guards.
+
+## Attachments
+
+`read_attachment` reads a file attached to a document the user can read (or a file the user uploaded): PDF text per page, and for scanned PDFs the page scans as images the model reads; images (scaled to at most 2000 px); XLSX sheets (first 500 rows); CSV and text. Files up to 15 MB; files linked from other sites are not fetched. Images are returned as MCP image content, so the client's model must accept images (Claude does).
+
+## Digests (scheduled summaries)
+
+An **MCP Digest** emails a summary on a schedule without any AI model: pick the summary (`receivables_summary`, `overdue_purchase_orders`, `crm_pipeline`, `support_queue`), its arguments as JSON, **Run As** (the summary uses that user's permissions and MCP access rules), Daily / Weekly (day) / Monthly (1st), recipients, and optionally a **Follow-up Playbook** the email names as the next step. The daily scheduler sends the digests that are due; **Send Now** sends one immediately. Every run is written to MCP Request Log (method `digest`) and to the digest's **Last Status**. Only System Managers can create digests. Outgoing email must be set up on the site.
 
 ## Read guarantees
 
@@ -137,6 +155,9 @@ Edit the instructions to add your rules (approval limits, tone, who signs, escal
 Open **MCP Settings**, section **Write Access**:
 
 - **Allow Write**: master switch for every write tool and `run_action`. Off by default; while it is off they fail with "Write access is disabled in MCP Settings" and read tools work as before.
+- **Write Mode**: **Drafts Only** lets the assistant create and edit drafts but refuses every submit and cancel during an MCP call, including those made by `run_action` or by ERPNext code it triggers; people post from ERPNext. **Full** (the default) allows them.
+- **Max Document Amount**: refuse saving any document whose total (company currency: grand total, paid amount or total debit) is above this during an MCP call, whichever tool saved it. 0 = no limit.
+- **Tag Documents Created via MCP**: documents created by `create_document`, `amend_document` or `run_action` with save get the tag **MCP**, so every list can be filtered by it. On by default.
 - **Write Allowed Roles**: only users holding one of these roles may write through Claude. Left empty, every user allowed to use the connector may (still limited by their own Frappe permissions). Example: `Accounts User` to let only accountants post.
 - **Write Blocked DocTypes**: readable by Claude but never created, changed, submitted, cancelled, amended or deleted through it. Seeded with the DocTypes that configure the system itself (System Settings, DocType, Custom Field, Property Setter, Role, Server Script, Client Script, Workflow, Print Format, Report, Notification, Workspace, Page, Custom HTML Block, File, ...). The read **Blocked DocTypes** apply to writes and actions too. `run_action` also refuses every function defined in the controller package of a blocked or write-blocked DocType (for example `frappe.custom.doctype.custom_field.*` while Custom Field is write-blocked).
 - **Blocked Methods**: dotted paths `run_action` refuses, one per line; an entry ending in `.*` blocks a whole prefix. Seeded with users, roles and permissions, backups, data import/export, renaming, bulk update, scheduler and RQ jobs, System Settings, OAuth and this app, plus the generic dispatchers that would bypass these guards: `frappe.client.*`, `frappe.desk.form.*`, `frappe.handler.*`, `frappe.desk.reportview.*`, `frappe.share.*`, `frappe.desk.query_report.*`, `frappe.desk.treeview.get_all_nodes`, `frappe.model.mapper.map_docs`; query helpers that take a DocType inside their arguments (`frappe.desk.doctype.dashboard_chart.*`, `frappe.desk.doctype.number_card.*`, `frappe.desk.notifications.*`); and System Console, Recorder, two-factor, LDAP / S3 / Dropbox / Google Drive settings, `frappe.core.doctype.communication.email.make` and `frappe.email.*`. Use the document tools instead of `frappe.client`. Defaults are added once, like the blocked DocTypes; an entry you remove stays removed.
@@ -230,7 +251,7 @@ When **Log requests** is ticked in MCP Settings, **MCP Request Log** stores ever
 - [ ] Site on HTTPS with `host_name` set to the public URL.
 - [ ] OAuth Provider Settings: Skip Authorization = Force.
 - [ ] MCP Settings: reviewed blocked doctypes, allowed roles and max rows.
-- [ ] Write access: **Allow Write** off, or on with **Write Allowed Roles**, **Write Blocked DocTypes** and **Blocked Methods** reviewed.
+- [ ] Write access: **Allow Write** off, or on with **Write Allowed Roles**, **Write Blocked DocTypes** and **Blocked Methods** reviewed. Consider **Write Mode** = Drafts Only and a **Max Document Amount** while people get used to it.
 - [ ] System Settings: "Show Full Error and Allow Reporting of Issues to the Developer" unticked.
 - [ ] Proxy forwards the real client IP (`X-Forwarded-For`) and strips client-supplied values.
 - [ ] Only trusted roles can run Query / Script reports.

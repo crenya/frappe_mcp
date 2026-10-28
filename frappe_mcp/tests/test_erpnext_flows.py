@@ -417,6 +417,177 @@ class TestERPNextFlows(FrappeTestCase):
 		self.assertEqual(res["suppliers"][0]["supplier"], SUPPLIER)
 		self.assertEqual(_call("overdue_purchase_orders", supplier=SUPPLIER, min_days_late=11)["rows"], [])
 
+	def _make(self, values, submit=True):
+		"""Insert (and submit) a fixture document as Administrator, then switch back to USER."""
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc(values)
+		doc.flags.ignore_mandatory = True  # site-specific custom mandatory fields
+		doc.insert()
+		if submit:
+			doc.submit()
+		frappe.set_user(USER)
+		return doc
+
+	def _supplier(self, name):
+		if not frappe.db.exists("Supplier", name):
+			frappe.set_user("Administrator")
+			frappe.get_doc(
+				{
+					"doctype": "Supplier",
+					"supplier_name": name,
+					"supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}),
+				}
+			).insert()
+			frappe.set_user(USER)
+		return name
+
+	def _mcp_settings(self, **values):
+		user = frappe.session.user
+		frappe.set_user("Administrator")
+		before = {k: frappe.db.get_single_value("MCP Settings", k) for k in values}
+		for key, value in values.items():
+			frappe.db.set_single_value("MCP Settings", key, value)
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		self.addCleanup(self._restore_mcp_settings, before)
+		frappe.set_user(user)
+
+	def _restore_mcp_settings(self, before):
+		for key, value in before.items():
+			frappe.db.set_single_value("MCP Settings", key, value)
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+
+	def _je_values(self, amount=100):
+		return {
+			"company": self.company,
+			"posting_date": today(),
+			"voucher_type": "Journal Entry",
+			"user_remark": "_mcp safety",
+			"accounts": [
+				{"account": self.bank_ledger, "debit_in_account_currency": amount},
+				{"account": self.cash, "credit_in_account_currency": amount},
+			],
+		}
+
+	def test_drafts_only_mode(self):
+		self._mcp_settings(write_mode="Drafts Only")
+		je = _call("create_document", doctype="Journal Entry", values=self._je_values())
+		self.assertEqual(je["docstatus"], 0)
+		with self.assertRaisesRegex(ToolError, "drafts only"):
+			_call("submit_document", doctype="Journal Entry", name=je["name"])
+		self.assertEqual(frappe.db.get_value("Journal Entry", je["name"], "docstatus"), 0)
+
+	def test_amount_limit(self):
+		self._mcp_settings(max_document_amount=50)
+		with self.assertRaisesRegex(ToolError, "above the MCP limit"):
+			_call("create_document", doctype="Journal Entry", values=self._je_values(100))
+		self.assertEqual(
+			_call("create_document", doctype="Journal Entry", values=self._je_values(40))["docstatus"], 0
+		)
+
+	def test_customer_360(self):
+		cost_center = self.cost_center or frappe.db.get_value(
+			"Cost Center", {"company": self.company, "is_group": 0}
+		)
+		self._make(
+			{
+				"doctype": "Sales Invoice",
+				"customer": CUSTOMER,
+				"company": self.company,
+				"set_posting_time": 1,
+				"posting_date": add_days(today(), -10),
+				"items": [{"item_code": ITEM, "qty": 1, "rate": 75, "cost_center": cost_center}],
+			}
+		)
+		res = _call("customer_360", customer=CUSTOMER)
+		self.assertEqual(res["customer"]["name"], CUSTOMER)
+		self.assertGreaterEqual(flt(res["sales"]["last_12_months"]["total"]), 75)
+		self.assertTrue(any(r["customer"] == CUSTOMER for r in res["receivables"]["rows"]))
+		for key in ("recent_sales_orders", "open_quotations", "open_opportunities", "last_payment"):
+			self.assertIn(key, res)
+		with self.assertRaisesRegex(ToolError, "not found"):
+			_call("customer_360", customer="_mcp no such customer")
+
+	def test_crm_pipeline(self):
+		lead = self._make({"doctype": "Lead", "lead_name": "_mcp Lead", "status": "Lead"}, submit=False)
+		opp = self._make(
+			{
+				"doctype": "Opportunity",
+				"opportunity_from": "Customer",
+				"party_name": CUSTOMER,
+				"company": self.company,
+				"status": "Open",
+				"opportunity_amount": 500,
+				"expected_closing": add_days(today(), -3),
+			},
+			submit=False,
+		)
+		res = _call("crm_pipeline", limit=200)
+		overdue = {r["name"]: r for r in res["opportunities"]["past_expected_closing"]}
+		self.assertEqual(overdue[opp.name]["days_past_closing"], 3)
+		self.assertIn(lead.name, {r["name"] for r in res["leads"]["not_contacted"]})
+		self.assertGreaterEqual(sum(s["count"] for s in res["opportunities"]["by_stage"]), 1)
+
+	def test_support_queue(self):
+		frappe.set_user("Administrator")
+		issue = frappe.get_doc(
+			{"doctype": "Issue", "subject": "_mcp printer down", "raised_by": "client@example.com"}
+		).insert()
+		res = _call("support_queue", limit=500)
+		if res["doctype"] != "Issue":
+			self.skipTest("Frappe Helpdesk is installed; HD Ticket is used instead of Issue")
+		self.assertIn(issue.name, {r["name"] for r in res["unassigned"]})
+		self.assertIn(issue.name, {r["name"] for r in res["awaiting_first_response"]})
+		self.assertGreaterEqual(res["by_status"].get("Open", 0), 1)
+
+	def test_compare_supplier_quotations_and_three_way_match(self):
+		cheap, dear = self._supplier("_mcp Supplier Cheap"), self._supplier("_mcp Supplier Dear")
+		for supplier, rate in ((cheap, 35), (dear, 40)):
+			self._make(
+				{
+					"doctype": "Supplier Quotation",
+					"supplier": supplier,
+					"company": self.company,
+					"items": [{"item_code": ITEM, "qty": 3, "rate": rate}],
+				}
+			)
+		frappe.set_user("Administrator")
+		res = _call("compare_supplier_quotations", item_code=ITEM)
+		item = next(i for i in res["items"] if i["item_code"] == ITEM)
+		ours = [q for q in item["quotes"] if q["supplier"] in (cheap, dear)]
+		self.assertEqual([q["supplier"] for q in ours], [cheap, dear])
+		with self.assertRaisesRegex(ToolError, "Give request_for_quotation"):
+			_call("compare_supplier_quotations")
+
+		po = self._make(
+			{
+				"doctype": "Purchase Order",
+				"supplier": cheap,
+				"company": self.company,
+				"transaction_date": today(),
+				"schedule_date": today(),
+				"items": [{"item_code": ITEM, "qty": 3, "rate": 35, "schedule_date": today()}],
+			}
+		)
+		frappe.set_user("Administrator")
+		from erpnext.buying.doctype.purchase_order.purchase_order import make_purchase_invoice
+
+		pi = make_purchase_invoice(po.name)
+		pi.flags.ignore_mandatory = True
+		pi.insert()
+		# the supplier billed 36 instead of 35 (set directly: "maintain same rate" may refuse it on save)
+		frappe.db.set_value("Purchase Invoice Item", pi.items[0].name, "rate", 36)
+		match = _call("three_way_match", purchase_invoice=pi.name)
+		self.assertEqual(match["status"], "mismatch")
+		line = match["lines"][0]
+		self.assertIn("rate_differs_from_order", line["issues"])
+		self.assertIn("billed_more_than_received", line["issues"])
+		self.assertNotIn(
+			"rate_differs_from_order",
+			_call("three_way_match", purchase_invoice=pi.name, rate_tolerance_percent=5)["lines"][0][
+				"issues"
+			],
+		)
+
 	def test_write_role_required(self):
 		# the same user without the configured write role is refused
 		self._settings(1, ["System Manager"])

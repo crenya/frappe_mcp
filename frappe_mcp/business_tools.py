@@ -8,7 +8,15 @@ import frappe
 from frappe import _
 from frappe.utils import date_diff, flt, getdate, today
 
-from frappe_mcp.guards import ToolError, add_reference_filters, check_doctype, clamp_limit, validate_fields
+from frappe_mcp.guards import (
+	ToolError,
+	add_reference_filters,
+	check_doctype,
+	clamp_limit,
+	get_fieldtype,
+	readable_permlevels,
+	validate_fields,
+)
 from frappe_mcp.utils import jsonable, schema
 from frappe_mcp.write_tools import READ_ANNOTATIONS
 
@@ -36,6 +44,41 @@ def _as_of(value):
 		return getdate(value)
 	except Exception:
 		raise ToolError(_("as_of must be a date (YYYY-MM-DD)"))
+
+
+def readable_fields(doctype, wanted):
+	"""The fields of `wanted` that exist on `doctype` and the user may read (ERPNext versions and
+	customisations differ, so optional fields are dropped instead of failing the call)."""
+	meta = frappe.get_meta(doctype)
+	permlevels = readable_permlevels(meta)
+	out = []
+	for field in wanted:
+		try:
+			get_fieldtype(meta, field, permlevels)
+		except ToolError:
+			continue
+		out.append(field)
+	return out
+
+
+def section(fn, *args, **kwargs):
+	"""Run one part of a combined answer; a part the user may not read becomes {"error": ...}."""
+	try:
+		return fn(*args, **kwargs)
+	except (ToolError, frappe.PermissionError) as e:
+		return {"error": str(e) or _("Not permitted")}
+
+
+def query(doctype, filters, wanted, order_by=None, limit=None):
+	"""Permission-checked list query on the readable subset of `wanted`."""
+	meta = check_doctype(doctype)
+	return frappe.get_list(
+		doctype,
+		filters=add_reference_filters(meta, filters),
+		fields=readable_fields(doctype, wanted),
+		order_by=order_by,
+		limit_page_length=limit or MAX_SCANNED,
+	)
 
 
 def _scan(doctype, filters, fields, order_by):

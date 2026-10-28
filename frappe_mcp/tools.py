@@ -11,8 +11,11 @@ import frappe
 from frappe import _
 from frappe.permissions import get_doctypes_with_read
 
+from frappe_mcp import safety
 from frappe_mcp.actions import ACTION_TOOLS
+from frappe_mcp.attachments import ATTACHMENT_TOOLS
 from frappe_mcp.business_tools import BUSINESS_TOOLS
+from frappe_mcp.buying_tools import BUYING_TOOLS
 from frappe_mcp.guards import (
 	NON_DATA_FIELDTYPES,
 	STANDARD_FIELDS,
@@ -35,6 +38,8 @@ from frappe_mcp.guards import (
 	validate_filters,
 )
 from frappe_mcp.playbooks import PLAYBOOK_TOOLS
+from frappe_mcp.sales_tools import SALES_TOOLS
+from frappe_mcp.support_tools import SUPPORT_TOOLS
 from frappe_mcp.utils import jsonable, schema
 from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
 
@@ -493,12 +498,19 @@ TOOLS = {
 TOOLS.update(WRITE_TOOLS)
 TOOLS.update(ACTION_TOOLS)
 TOOLS.update(BUSINESS_TOOLS)
+TOOLS.update(SALES_TOOLS)
+TOOLS.update(BUYING_TOOLS)
+TOOLS.update(SUPPORT_TOOLS)
+TOOLS.update(ATTACHMENT_TOOLS)
 TOOLS.update(PLAYBOOK_TOOLS)
 
 
 def is_available(spec):
 	"""Tools with `requires` (e.g. ERPNext DocTypes) are offered only when those DocTypes exist."""
-	return all(frappe.db.exists("DocType", dt) for dt in spec.get("requires") or ())
+	if not all(frappe.db.exists("DocType", dt) for dt in spec.get("requires") or ()):
+		return False
+	any_of = spec.get("requires_any")
+	return not any_of or any(frappe.db.exists("DocType", dt) for dt in any_of)
 
 
 def available_tools():
@@ -550,6 +562,7 @@ def call_tool(name, args):
 	_check_types(schema, args)
 
 	try:
-		return spec["func"](**args)
+		with safety.tool_call():
+			return spec["func"](**args)
 	except Exception as e:
 		raise to_tool_error(e, name) from None

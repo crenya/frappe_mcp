@@ -18,6 +18,7 @@ from frappe import _
 from frappe.model.base_document import BaseDocument, get_controller
 from frappe.model.document import Document
 
+from frappe_mcp import safety
 from frappe_mcp.audit import redact
 from frappe_mcp.guards import (
 	ToolError,
@@ -305,6 +306,7 @@ def _save_new(doc, values, logged_args):
 	_apply(new_doc, clean)
 	check_document_references(meta, new_doc)
 	new_doc.insert(ignore_permissions=False, ignore_links=False, ignore_mandatory=False)
+	safety.tag(new_doc)
 	return new_doc
 
 

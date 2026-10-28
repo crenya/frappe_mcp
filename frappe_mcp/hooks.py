@@ -273,3 +273,16 @@ website_redirects = [
 
 # adds WWW-Authenticate to 401s Frappe raises on the MCP endpoint before it runs
 after_request = ["frappe_mcp.oauth.after_request"]
+
+# write-safety rules for documents saved while an MCP tool runs (no-ops otherwise)
+doc_events = {
+	"*": {
+		"validate": "frappe_mcp.safety.validate",
+		"before_submit": "frappe_mcp.safety.before_submit",
+		"before_cancel": "frappe_mcp.safety.before_cancel",
+	}
+}
+
+scheduler_events = {
+	"daily": ["frappe_mcp.digests.send_due_digests"],
+}

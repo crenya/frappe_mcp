@@ -13,7 +13,7 @@ import copy
 import frappe
 from frappe import _
 
-from frappe_mcp import audit
+from frappe_mcp import audit, safety
 from frappe_mcp.guards import (
 	NON_DATA_FIELDTYPES,
 	TABLE_FIELDTYPES,
@@ -328,6 +328,7 @@ def create_document(*, doctype, values):
 		_apply(doc, clean)
 		check_document_references(meta, doc)
 		doc.insert()
+		safety.tag(doc)
 		return doc, "Created", _result(doc)
 
 	return _run("create_document", {"doctype": doctype, "values": values}, work)
@@ -399,6 +400,7 @@ def amend_document(*, doctype, name, values=None):
 		_apply(doc, clean)
 		check_document_references(meta, doc)
 		doc.insert()
+		safety.tag(doc)
 		return doc, "Amended", _result(doc)
 
 	return _run("amend_document", {"doctype": doctype, "name": name, "values": values}, work)

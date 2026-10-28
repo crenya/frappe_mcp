@@ -12,6 +12,7 @@ from frappe import _
 from frappe.permissions import get_doctypes_with_read
 
 from frappe_mcp.actions import ACTION_TOOLS
+from frappe_mcp.business_tools import BUSINESS_TOOLS
 from frappe_mcp.guards import (
 	NON_DATA_FIELDTYPES,
 	STANDARD_FIELDS,
@@ -33,6 +34,7 @@ from frappe_mcp.guards import (
 	validate_fields,
 	validate_filters,
 )
+from frappe_mcp.playbooks import PLAYBOOK_TOOLS
 from frappe_mcp.utils import jsonable, schema
 from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
 
@@ -490,6 +492,17 @@ TOOLS = {
 }
 TOOLS.update(WRITE_TOOLS)
 TOOLS.update(ACTION_TOOLS)
+TOOLS.update(BUSINESS_TOOLS)
+TOOLS.update(PLAYBOOK_TOOLS)
+
+
+def is_available(spec):
+	"""Tools with `requires` (e.g. ERPNext DocTypes) are offered only when those DocTypes exist."""
+	return all(frappe.db.exists("DocType", dt) for dt in spec.get("requires") or ())
+
+
+def available_tools():
+	return {name: spec for name, spec in TOOLS.items() if is_available(spec)}
 
 
 _JSON_TYPES = {
@@ -520,7 +533,7 @@ def call_tool(name, args):
 	logged to Error Log and never leak tracebacks.
 	"""
 	spec = TOOLS.get(name) if isinstance(name, str) else None
-	if not spec:
+	if not spec or not is_available(spec):
 		raise ToolError(_("Unknown tool: {0}").format(name))
 	if args is None:
 		args = {}

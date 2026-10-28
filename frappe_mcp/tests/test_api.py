@@ -8,7 +8,7 @@ from werkzeug.wrappers import Request
 
 import frappe_mcp
 from frappe_mcp import api, audit
-from frappe_mcp.tools import TOOLS
+from frappe_mcp.tools import TOOLS, available_tools
 
 API_USER = "mcp_api_user@example.com"
 API_ROLE = "_MCP API Reader"
@@ -185,7 +185,9 @@ class TestMCPEndpoint(FrappeTestCase):
 		self.assertEqual(body["id"], 1)
 		result = body["result"]
 		self.assertEqual(result["protocolVersion"], "2025-03-26")
-		self.assertEqual(result["capabilities"], {"tools": {"listChanged": False}})
+		self.assertEqual(
+			result["capabilities"], {"tools": {"listChanged": False}, "prompts": {"listChanged": False}}
+		)
 		self.assertEqual(result["serverInfo"], {"name": "frappe_mcp", "version": frappe_mcp.__version__})
 		self.assertIn("describe_doctype", result["instructions"])
 
@@ -209,7 +211,7 @@ class TestMCPEndpoint(FrappeTestCase):
 
 	def test_tools_list(self):
 		tools = _json(_rpc("tools/list"))["result"]["tools"]
-		self.assertEqual({t["name"] for t in tools}, set(TOOLS))
+		self.assertEqual({t["name"] for t in tools}, set(available_tools()))
 		for tool in tools:
 			self.assertTrue(tool["description"])
 			self.assertEqual(tool["inputSchema"]["type"], "object")

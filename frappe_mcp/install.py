@@ -1,5 +1,6 @@
 import frappe
 
+from frappe_mcp.playbook_defaults import DEFAULT_PLAYBOOKS
 from frappe_mcp.settings import (
 	DEFAULT_BLOCKED,
 	DEFAULT_BLOCKED_METHODS,
@@ -40,6 +41,8 @@ def ensure_defaults():
 		doc.seeded_blocked_methods = "\n".join(seeded_m + new_m)
 		changed = True
 
+	changed |= _seed_playbooks(doc)
+
 	if not (doc.allowed_redirect_uris or "").strip():
 		doc.allowed_redirect_uris = "\n".join(DEFAULT_REDIRECT_URIS)
 		changed = True
@@ -65,3 +68,19 @@ def _seed_doctypes(doc, table, seeded_field, defaults) -> bool:
 	if newly_seeded:
 		doc.set(seeded_field, "\n".join(seeded + newly_seeded))
 	return bool(newly_seeded)
+
+
+def _seed_playbooks(doc) -> bool:
+	"""Insert each default MCP Playbook once, recorded in `seeded_playbooks`; an existing playbook
+	with the same name (edited or created by the admin) is left alone."""
+	seeded = [line.strip() for line in (doc.seeded_playbooks or "").splitlines() if line.strip()]
+	new = [p for p in DEFAULT_PLAYBOOKS if p["playbook_name"] not in seeded]
+	if not new:
+		return False
+	for playbook in new:
+		if not frappe.db.exists("MCP Playbook", playbook["playbook_name"]):
+			pb = frappe.get_doc({"doctype": "MCP Playbook", **playbook})
+			pb.flags.ignore_links = True  # required_doctype may belong to an app not installed (yet)
+			pb.insert(ignore_permissions=True)
+	doc.seeded_playbooks = "\n".join(seeded + [p["playbook_name"] for p in new])
+	return True

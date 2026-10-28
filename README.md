@@ -50,10 +50,39 @@ Fallback if dynamic registration fails: create an **OAuth Client** manually (gra
 
 ## Connect from other MCP clients
 
-Any MCP client that supports Streamable HTTP can use the same URL, `https://<site>/api/method/frappe_mcp.api.mcp`.
+Any MCP client that supports Streamable HTTP can use the same URL, `https://<site>/api/method/frappe_mcp.api.mcp`. Sign in with OAuth when the client supports it. Otherwise use an API key: in ERPNext, open your User, generate keys under API Access, and send the header `Authorization: token <api_key>:<api_secret>`. The key acts as that user, with the same Allowed Roles and permission checks.
 
-- **OAuth** (Claude Code, Cursor, VS Code and other desktop clients): add the URL as an HTTP server and sign in when the client opens the browser. A "401" from a client's "test connection" button before you sign in is expected: it is the challenge that starts the sign-in.
-- **API key** (clients without OAuth support): in ERPNext, open your User, generate API keys under API Access, then add the header `Authorization: token <api_key>:<api_secret>` to the server in the client. The key acts as that user, with the same Allowed Roles and permission checks.
+A "401" from a client's "test connection" button before you sign in is expected: it is the challenge that starts the sign-in.
+
+**Claude Code**
+
+```sh
+claude mcp add --transport http erp https://<site>/api/method/frappe_mcp.api.mcp
+# then run /mcp and choose Authenticate; or, with an API key instead:
+claude mcp add --transport http erp https://<site>/api/method/frappe_mcp.api.mcp \
+  --header "Authorization: token <api_key>:<api_secret>"
+```
+
+**Codex** (`~/.codex/config.toml`), then `codex mcp login erp` for OAuth:
+
+```toml
+[mcp_servers.erp]
+url = "https://<site>/api/method/frappe_mcp.api.mcp"
+# API key instead of OAuth: export ERP_MCP_AUTH="token <api_key>:<api_secret>"
+# env_http_headers = { "Authorization" = "ERP_MCP_AUTH" }
+```
+
+**Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`.vscode/mcp.json`); leave out `headers` to sign in with OAuth:
+
+```json
+{ "mcpServers": { "erp": { "url": "https://<site>/api/method/frappe_mcp.api.mcp",
+  "headers": { "Authorization": "token <api_key>:<api_secret>" } } } }
+```
+
+```json
+{ "servers": { "erp": { "type": "http", "url": "https://<site>/api/method/frappe_mcp.api.mcp",
+  "headers": { "Authorization": "token <api_key>:<api_secret>" } } } }
+```
 
 ## Tools
 
@@ -76,8 +105,24 @@ Any MCP client that supports Streamable HTTP can use the same URL, `https://<sit
 | `delete_document` | Delete a document (Frappe refuses submitted ones) |
 | `list_actions` | UI actions (whitelisted functions and document methods) of a DocType |
 | `run_action` | Run a whitelisted function or document method, like pressing a button |
+| `receivables_summary` | AR aging by customer and currency (not due, 1-30, 31-60, 61-90, over 90 days) with totals. ERPNext only |
+| `overdue_purchase_orders` | Submitted POs not fully received past their Required By date, with days late per supplier. ERPNext only |
+| `list_playbooks` / `get_playbook` | The department playbooks below, for clients that only support tools |
 
 The first eight tools, `get_new_document_defaults` and `list_actions` only read. The others are write tools: they are refused unless **Allow Write** is ticked, and claude.ai asks the user before running them (they are marked as non-read-only and destructive).
+
+## Playbooks
+
+**MCP Playbook** records hold step-by-step procedures for recurring department work, with your company rules. They are offered as MCP prompts (Claude Code shows them as `/mcp__erp__<name>`, VS Code as `/mcp.erp.<name>`) and through the `list_playbooks` / `get_playbook` tools, so every client can use them. Starters seeded on install and migrate (each added once; a playbook you delete stays deleted):
+
+| Playbook | Department | What it does |
+|---|---|---|
+| `ar_follow_up` | Accounts | Overdue invoices by age, reminder emails drafted by bucket, credit-hold candidates |
+| `po_chase` | Procurement | Late purchase orders with pending lines, follow-up emails per supplier |
+| `customer_overview` | Sales | One-page customer view: sales trend, open quotations, what they owe, next actions |
+| `team_leave_overview` | HR | Who is out in a date range, pending leave approvals (HRMS) |
+
+Edit the instructions to add your rules (approval limits, tone, who signs, escalation contacts); `{{ argument }}` placeholders are filled from the prompt arguments. **Roles** limits who sees a playbook, and **Required DocType** hides it from users who cannot read that DocType (or when the app is not installed). Playbooks only guide the assistant: every tool call still runs with the user's own permissions and the MCP Settings guards.
 
 ## Read guarantees
 

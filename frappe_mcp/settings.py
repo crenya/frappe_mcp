@@ -23,6 +23,7 @@ DEFAULT_BLOCKED = [
 	# this app
 	"MCP Settings",
 	"MCP Request Log",
+	"MCP Playbook",
 	# logs and system internals
 	"Access Log",
 	"Activity Log",

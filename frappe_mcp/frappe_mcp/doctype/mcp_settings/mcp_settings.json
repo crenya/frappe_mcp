@@ -67,6 +67,14 @@
    "description": "Default blocked DocTypes already added once (one per line). Removed entries are not re-added."
   },
   {
+   "fieldname": "seeded_playbooks",
+   "fieldtype": "Small Text",
+   "label": "Seeded Playbooks",
+   "hidden": 1,
+   "read_only": 1,
+   "description": "Default MCP Playbooks already added once (one per line). Deleted playbooks are not re-added."
+  },
+  {
    "fieldname": "write_section",
    "fieldtype": "Section Break",
    "label": "Write Access"
@@ -137,6 +145,7 @@
   "allowed_redirect_uris",
   "allow_loopback_redirects",
   "seeded_blocked_defaults",
+  "seeded_playbooks",
   "write_section",
   "allow_write",
   "write_allowed_roles",

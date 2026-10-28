@@ -1,0 +1,109 @@
+{
+ "autoname": "field:playbook_name",
+ "naming_rule": "By fieldname",
+ "title_field": "title",
+ "track_changes": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "playbook_name",
+   "fieldtype": "Data",
+   "label": "Playbook Name",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "description": "Lowercase letters, digits and underscores, e.g. ar_follow_up. Shown to MCP clients as the prompt name."
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Title",
+   "reqd": 1
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Select",
+   "label": "Department",
+   "options": "Accounts\nHR\nSales\nProcurement\nGeneral",
+   "default": "General",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "required_doctype",
+   "fieldtype": "Link",
+   "label": "Required DocType",
+   "options": "DocType",
+   "description": "Offered only to users who can read this DocType (and only when it exists on the site)."
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description",
+   "reqd": 1,
+   "description": "One or two sentences: what it does and when to use it. MCP clients show this in their prompt picker."
+  },
+  {
+   "fieldname": "arguments",
+   "fieldtype": "Table",
+   "label": "Arguments",
+   "options": "MCP Playbook Argument"
+  },
+  {
+   "fieldname": "roles",
+   "fieldtype": "Table",
+   "label": "Roles",
+   "options": "MCP Allowed Role",
+   "description": "Leave empty to offer it to every MCP user."
+  },
+  {
+   "fieldname": "instructions",
+   "fieldtype": "Code",
+   "label": "Instructions",
+   "options": "Markdown",
+   "reqd": 1,
+   "description": "Steps and company rules the assistant follows. {{ argument_name }} is replaced by the argument value, or 'not specified'."
+  }
+ ],
+ "doctype": "DocType",
+ "module": "Frappe Mcp",
+ "name": "MCP Playbook",
+ "owner": "Administrator",
+ "engine": "InnoDB",
+ "actions": [],
+ "links": [],
+ "creation": "2026-10-28 12:00:00.000000",
+ "modified": "2026-10-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "field_order": [
+  "playbook_name",
+  "title",
+  "department",
+  "enabled",
+  "required_doctype",
+  "description",
+  "arguments",
+  "roles",
+  "instructions"
+ ]
+}

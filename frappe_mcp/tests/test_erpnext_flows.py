@@ -10,7 +10,7 @@ import unittest
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import flt, today
+from frappe.utils import add_days, flt, today
 
 from frappe_mcp.guards import ToolError
 from frappe_mcp.tools import call_tool
@@ -20,6 +20,7 @@ ROLES = ("Accounts User", "Accounts Manager", "Sales User")
 CUSTOMER = "_mcp ERPNext Customer"
 ITEM = "_mcp ERPNext Service"
 BANK = "_mcp ERPNext Bank"
+SUPPLIER = "_mcp ERPNext Supplier"
 BANK_ACCOUNT_NAME = "_mcp Current"
 
 SALES_ORDER_MODULE = "erpnext.selling.doctype.sales_order.sales_order"
@@ -352,6 +353,69 @@ class TestERPNextFlows(FrappeTestCase):
 		self.assertEqual(flt(transaction["unallocated_amount"]), 0)
 		self.assertEqual(transaction["payment_entries"][0]["payment_entry"], pe)
 		self.assertEqual(_call("get_document", doctype="Payment Entry", name=pe)["clearance_date"], today())
+
+	def test_receivables_summary_ages_overdue_invoice(self):
+		frappe.set_user("Administrator")
+		cost_center = self.cost_center or frappe.db.get_value(
+			"Cost Center", {"company": self.company, "is_group": 0}
+		)
+		invoice = frappe.get_doc(
+			{
+				"doctype": "Sales Invoice",
+				"customer": CUSTOMER,
+				"company": self.company,
+				"set_posting_time": 1,
+				"posting_date": add_days(today(), -45),
+				"due_date": add_days(today(), -40),
+				"items": [{"item_code": ITEM, "qty": 1, "rate": 120, "cost_center": cost_center}],
+			}
+		)
+		invoice.flags.ignore_mandatory = True  # site-specific custom mandatory fields
+		invoice.insert()
+		invoice.submit()
+		# payment terms may recompute due_date on save: pin it so the aging is deterministic
+		frappe.db.set_value("Sales Invoice", invoice.name, "due_date", add_days(today(), -40))
+		frappe.set_user(USER)
+
+		res = _call("receivables_summary", company=self.company, customer=CUSTOMER)
+		row = next(r for r in res["rows"] if r["customer"] == CUSTOMER)
+		self.assertGreaterEqual(flt(row["31_60"]), 120)
+		self.assertGreaterEqual(row["max_days_overdue"], 40)
+		self.assertFalse(res["truncated"])
+
+		later = _call("receivables_summary", customer=CUSTOMER, min_days_overdue=1000)
+		self.assertEqual(later["rows"], [])
+
+	def test_overdue_purchase_orders(self):
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("Supplier", SUPPLIER):
+			frappe.get_doc(
+				{
+					"doctype": "Supplier",
+					"supplier_name": SUPPLIER,
+					"supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}),
+				}
+			).insert()
+		po = frappe.get_doc(
+			{
+				"doctype": "Purchase Order",
+				"supplier": SUPPLIER,
+				"company": self.company,
+				"transaction_date": add_days(today(), -20),
+				"schedule_date": add_days(today(), -10),
+				"items": [{"item_code": ITEM, "qty": 3, "rate": 40, "schedule_date": add_days(today(), -10)}],
+			}
+		)
+		po.flags.ignore_mandatory = True  # site-specific custom mandatory fields
+		po.insert()
+		po.submit()
+		frappe.set_user(USER)
+
+		res = _call("overdue_purchase_orders", supplier=SUPPLIER)
+		row = next(r for r in res["rows"] if r["name"] == po.name)
+		self.assertEqual(row["days_late"], 10)
+		self.assertEqual(res["suppliers"][0]["supplier"], SUPPLIER)
+		self.assertEqual(_call("overdue_purchase_orders", supplier=SUPPLIER, min_days_late=11)["rows"], [])
 
 	def test_write_role_required(self):
 		# the same user without the configured write role is refused

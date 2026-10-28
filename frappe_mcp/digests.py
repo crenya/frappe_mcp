@@ -1,0 +1,268 @@
+"""Scheduled summary emails (MCP Digest): run a read-only summary tool as a named user and email
+the result. No language model is involved, so digests work whichever MCP client people use; the
+email names a playbook to run in that client as the next step.
+"""
+
+import json
+
+import frappe
+from frappe import _
+from frappe.utils import escape_html, flt, getdate, now_datetime, today, validate_email_address
+
+from frappe_mcp import audit
+from frappe_mcp.guards import ToolError
+from frappe_mcp.settings import get_settings
+from frappe_mcp.tools import TOOLS, call_tool
+
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+MAX_EMAIL_ROWS = 30
+
+# (heading, path into the tool result, columns) per summary tool
+LAYOUT = {
+	"receivables_summary": [
+		(
+			"Customers, most overdue first",
+			("rows",),
+			["customer_name", "currency", "overdue", "1_30", "31_60", "61_90", "over_90", "max_days_overdue"],
+		),
+	],
+	"overdue_purchase_orders": [
+		("Suppliers", ("suppliers",), ["supplier_name", "orders", "max_days_late"]),
+		(
+			"Late purchase orders",
+			("rows",),
+			[
+				"name",
+				"supplier_name",
+				"schedule_date",
+				"days_late",
+				"per_received",
+				"currency",
+				"grand_total",
+			],
+		),
+	],
+	"crm_pipeline": [
+		(
+			"Open opportunities by stage",
+			("opportunities", "by_stage"),
+			["sales_stage", "count", "amount", "weighted"],
+		),
+		(
+			"Past expected closing",
+			("opportunities", "past_expected_closing"),
+			[
+				"name",
+				"party_name",
+				"sales_stage",
+				"opportunity_amount",
+				"expected_closing",
+				"days_past_closing",
+			],
+		),
+		(
+			"Idle opportunities",
+			("opportunities", "stale"),
+			["name", "party_name", "sales_stage", "days_idle"],
+		),
+		(
+			"Leads not contacted",
+			("leads", "not_contacted"),
+			["lead_name", "company_name", "source", "lead_owner", "days_waiting"],
+		),
+	],
+	"support_queue": [
+		(
+			"SLA breached",
+			("sla_breached",),
+			["name", "subject", "priority", "customer", "resolution_by", "age_hours"],
+		),
+		("SLA at risk", ("sla_at_risk",), ["name", "subject", "priority", "resolution_by", "assigned_to"]),
+		("Unassigned", ("unassigned",), ["name", "subject", "priority", "customer", "age_hours"]),
+		(
+			"Awaiting first response",
+			("awaiting_first_response",),
+			["name", "subject", "raised_by", "age_hours"],
+		),
+	],
+}
+
+
+def _arguments(digest):
+	try:
+		args = json.loads(digest.arguments or "{}")
+	except ValueError:
+		frappe.throw(_("Arguments must be valid JSON"))
+	if not isinstance(args, dict):
+		frappe.throw(_("Arguments must be a JSON object"))
+	return args
+
+
+def _recipients(digest):
+	return [
+		line.strip() for line in (digest.recipients or "").replace(",", "\n").splitlines() if line.strip()
+	]
+
+
+def validate_digest(digest):
+	if digest.tool not in LAYOUT:
+		frappe.throw(_("Unsupported summary {0}").format(digest.tool))
+	args = _arguments(digest)
+	allowed = set(TOOLS[digest.tool]["inputSchema"]["properties"])
+	unknown = set(args) - allowed
+	if unknown:
+		frappe.throw(
+			_("Unknown argument(s) for {0}: {1}. Allowed: {2}").format(
+				digest.tool, ", ".join(sorted(unknown)), ", ".join(sorted(allowed))
+			)
+		)
+	recipients = _recipients(digest)
+	if not recipients:
+		frappe.throw(_("Add at least one recipient"))
+	for email in recipients:
+		validate_email_address(email, throw=True)
+
+
+def is_due(digest, day=None):
+	day = getdate(day or today())
+	if digest.frequency == "Daily":
+		return True
+	if digest.frequency == "Weekly":
+		return WEEKDAYS[day.weekday()] == (digest.day_of_week or "Monday")
+	return digest.frequency == "Monthly" and day.day == 1
+
+
+def build(digest):
+	"""Run the summary as digest.run_as (with the endpoint's access rules) and return the result."""
+	from frappe_mcp.api import _check_access, _Denied
+
+	user = frappe.session.user
+	frappe.set_user(digest.run_as)
+	try:
+		try:
+			_check_access(get_settings(), digest.run_as)
+		except _Denied as e:
+			raise ToolError(e.message)
+		return call_tool(digest.tool, _arguments(digest))
+	finally:
+		frappe.set_user(user)
+
+
+def _cell(value):
+	if isinstance(value, float):
+		value = f"{value:,.2f}"
+	return escape_html("" if value is None else str(value))
+
+
+def _get(result, path):
+	for key in path:
+		result = result.get(key) if isinstance(result, dict) else None
+	return result
+
+
+def render(digest, result):
+	style = "border:1px solid #ddd;padding:4px 8px;text-align:left"
+	parts = [f"<p>{escape_html(digest.title)}: {_('as of')} {_cell(result.get('as_of'))}</p>"]
+	totals = result.get("totals_by_currency")
+	if totals:
+		cols = ["outstanding", "overdue", "1_30", "31_60", "61_90", "over_90"]
+		head = "".join(f"<th style='{style}'>{c}</th>" for c in ["currency", *cols])
+		body = "".join(
+			"<tr>"
+			+ f"<td style='{style}'>{_cell(cur)}</td>"
+			+ "".join(f"<td style='{style}'>{_cell(flt(t.get(c)))}</td>" for c in cols)
+			+ "</tr>"
+			for cur, t in totals.items()
+		)
+		parts.append(
+			f"<h4>{_('Totals')}</h4><table style='border-collapse:collapse'><tr>{head}</tr>{body}</table>"
+		)
+	for heading, path, cols in LAYOUT[digest.tool]:
+		rows = _get(result, path)
+		if isinstance(rows, dict) and rows.get("error"):
+			parts.append(f"<h4>{escape_html(heading)}</h4><p>{escape_html(rows['error'])}</p>")
+			continue
+		if not rows:
+			parts.append(f"<h4>{escape_html(heading)}</h4><p>{_('Nothing to report.')}</p>")
+			continue
+		head = "".join(f"<th style='{style}'>{escape_html(c)}</th>" for c in cols)
+		body = "".join(
+			"<tr>" + "".join(f"<td style='{style}'>{_cell(row.get(c))}</td>" for c in cols) + "</tr>"
+			for row in rows[:MAX_EMAIL_ROWS]
+		)
+		more = (
+			f"<p>{_('{0} more not shown.').format(len(rows) - MAX_EMAIL_ROWS)}</p>"
+			if len(rows) > MAX_EMAIL_ROWS
+			else ""
+		)
+		parts.append(
+			f"<h4>{escape_html(heading)}</h4><table style='border-collapse:collapse'><tr>{head}</tr>{body}</table>{more}"
+		)
+	if digest.playbook:
+		parts.append(
+			"<p>"
+			+ _(
+				"Next step: in your AI assistant, run the playbook <b>{0}</b> (or ask it to list your playbooks)."
+			).format(escape_html(digest.playbook))
+			+ "</p>"
+		)
+	parts.append(
+		f"<p style='color:#888'>{_('Built with the permissions of {0}.').format(escape_html(digest.run_as))}</p>"
+	)
+	return "".join(parts)
+
+
+def send(digest):
+	"""Build and email one digest; records the outcome on the digest and in MCP Request Log."""
+	status, error = "Success", None
+	try:
+		result = build(digest)
+		frappe.sendmail(
+			recipients=_recipients(digest),
+			subject=f"{digest.title} ({getdate(result.get('as_of') or today())})",
+			message=render(digest, result),
+			reference_doctype="MCP Digest",
+			reference_name=digest.name,
+		)
+		message = _("Sent to {0}").format(", ".join(_recipients(digest)))
+	except ToolError as e:
+		status, error = "Error", str(e)
+		message = _("Not sent: {0}").format(error)
+	frappe.db.set_value(
+		"MCP Digest",
+		digest.name,
+		{"last_sent": now_datetime(), "last_status": message},
+		update_modified=False,
+	)
+	audit.insert_log(
+		user=digest.run_as,
+		method="digest",
+		tool=digest.tool,
+		status=status,
+		error=error,
+		reference_doctype="MCP Digest",
+		reference_name=digest.name,
+	)
+	return message
+
+
+def send_due_digests():
+	"""Daily scheduler job."""
+	for name in frappe.get_all("MCP Digest", filters={"enabled": 1}, pluck="name"):
+		digest = frappe.get_doc("MCP Digest", name)
+		if not is_due(digest):
+			continue
+		try:
+			send(digest)
+			frappe.db.commit()
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(title=f"frappe_mcp digest {name} failed")
+
+
+@frappe.whitelist(methods=["POST"])
+def send_now(name):
+	frappe.only_for("System Manager")
+	digest = frappe.get_doc("MCP Digest", name)
+	digest.check_permission("write")
+	return send(digest)

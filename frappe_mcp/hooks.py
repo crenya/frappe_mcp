@@ -244,6 +244,7 @@ after_migrate = "frappe_mcp.install.after_migrate"
 # audit log retention, registered in Log Settings (days)
 default_log_clearing_doctypes = {
 	"MCP Request Log": 30,
+	"MCP Agent Run": 90,
 }
 
 # Translation
@@ -284,5 +285,5 @@ doc_events = {
 }
 
 scheduler_events = {
-	"daily": ["frappe_mcp.digests.send_due_digests"],
+	"daily": ["frappe_mcp.digests.send_due_digests", "frappe_mcp.agents.queue_due_agents"],
 }

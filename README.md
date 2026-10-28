@@ -142,6 +142,18 @@ Edit the instructions to add your rules (approval limits, tone, who signs, escal
 
 An **MCP Digest** emails a summary on a schedule without any AI model: pick the summary (`receivables_summary`, `overdue_purchase_orders`, `crm_pipeline`, `support_queue`), its arguments as JSON, **Run As** (the summary uses that user's permissions and MCP access rules), Daily / Weekly (day) / Monthly (1st), recipients, and optionally a **Follow-up Playbook** the email names as the next step. The daily scheduler sends the digests that are due; **Send Now** sends one immediately. Every run is written to MCP Request Log (method `digest`) and to the digest's **Last Status**. Only System Managers can create digests. Outgoing email must be set up on the site.
 
+## Scheduled agents
+
+An **MCP Agent** runs a playbook unattended on a schedule with an AI model on the server, then stores a Markdown report in **MCP Agent Run** and emails it (for example: every Monday the `ar_follow_up` playbook writes the reminder drafts; every morning `helpdesk_triage` reviews the queue).
+
+1. **MCP Settings > AI Model for Scheduled Agents**: pick the provider and enter the API key.
+   - **Anthropic**: model `claude-opus-5-5` by default (any Claude model ID works), **Effort** `high` by default. Requests use Anthropic's server-side refusal fallback (`fallbacks: "default"`), so a declined request is retried on a suitable model.
+   - **OpenAI-compatible**: any Chat Completions endpoint (OpenAI, Azure OpenAI, Groq, a local Ollama at `http://localhost:11434/v1`, ...) with its model name. Images from `read_attachment` are not passed to these models.
+2. Create an **MCP Agent**: playbook and its arguments (JSON), **Run As** (the agent has exactly that user's permissions and MCP access rules), Daily / Weekly / Monthly, **Email Report To**, and optionally **May Create Drafts** and **Max Steps**.
+3. The daily scheduler queues due agents on the `long` queue; **Run Now** queues one immediately.
+
+Safety: without **May Create Drafts** the model only gets read-only tools. With it, it can also create and update drafts (still subject to **Allow Write** and **Write Allowed Roles**), but every submit and cancel during an agent run is refused, whatever **Write Mode** says. Each tool call is checked and logged exactly as for an MCP client; the run record keeps every tool call, token counts and duration. Runs cost API usage on your provider account: start with one agent and a low **Max Steps**.
+
 ## Read guarantees
 
 - All reads go through Frappe permission checks as the signed-in user.

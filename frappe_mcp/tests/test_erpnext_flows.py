@@ -409,6 +409,10 @@ class TestERPNextFlows(FrappeTestCase):
 		po.flags.ignore_mandatory = True  # site-specific custom mandatory fields
 		po.insert()
 		po.submit()
+		# Stock ERPNext gives Accounts roles no read on Purchase Order
+		user = frappe.get_doc("User", USER)
+		user.add_roles("Purchase User")
+		self.addCleanup(user.remove_roles, "Purchase User")
 		frappe.set_user(USER)
 
 		res = _call("overdue_purchase_orders", supplier=SUPPLIER)

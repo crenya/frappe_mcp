@@ -67,21 +67,17 @@ def run_rules(agent):
 			"report instead."
 		)
 	recipients = ", ".join(_recipients(agent)) or _("the run log")
-	return "\n\n".join(
-		[
-			_(
-				'You are running unattended as the scheduled agent "{0}" for {1} on {2}; today is {3}. '
-				"Nobody can answer questions during this run: when something is ambiguous, make the most "
-				"reasonable assumption, say so, and continue. Do not send emails or messages yourself; "
-				"your report is delivered to {4}, so put any drafts in it."
-			).format(agent.title, agent.run_as, frappe.local.site, today(), recipients),
-			access,
-			_(
-				"Finish with a concise report in Markdown: what you found, what you did (with document "
-				"names), the drafts, and what needs a person."
-			),
-		]
+	context = _(
+		'You are running unattended as the scheduled agent "{0}" for {1} on {2}; today is {3}. '
+		"Nobody can answer questions during this run: when something is ambiguous, make the most "
+		"reasonable assumption, say so, and continue. Do not send emails or messages yourself; "
+		"your report is delivered to {4}, so put any drafts in it."
+	).format(agent.title, agent.run_as, frappe.local.site, today(), recipients)
+	report = _(
+		"Finish with a concise report in Markdown: what you found, what you did (with document "
+		"names), the drafts, and what needs a person."
 	)
+	return "\n\n".join([context, access, report])
 
 
 def finish(agent, run_doc, report, status, error=None):

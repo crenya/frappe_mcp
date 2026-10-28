@@ -200,13 +200,15 @@ def _tools_call(settings, user, msg_id, params):
 	frappe.flags.frappe_mcp_write_logged = False
 	try:
 		output = call_tool(name, arguments)
+		# extra MCP content blocks (images from read_attachment) travel next to the JSON text
+		extra = output.pop("_content", None) if isinstance(output, dict) else None
 		# round-trip so that structuredContent is guaranteed plain JSON
 		text = json.dumps(output, default=str, ensure_ascii=False)
 		structured = json.loads(text)
 		if isinstance(structured, dict) and isinstance(structured.get("rows"), list):
 			row_count = len(structured["rows"])
 		result = {
-			"content": [{"type": "text", "text": text}],
+			"content": [{"type": "text", "text": text}, *(extra or [])],
 			"structuredContent": structured,
 			"isError": False,
 		}

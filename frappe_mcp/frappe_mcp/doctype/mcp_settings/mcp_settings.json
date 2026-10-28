@@ -52,6 +52,13 @@
    "description": "One per line."
   },
   {
+   "fieldname": "allow_loopback_redirects",
+   "fieldtype": "Check",
+   "label": "Allow Desktop Clients (Loopback Redirects)",
+   "default": "1",
+   "description": "Also accept http://127.0.0.1, http://localhost and http://[::1] callbacks on any port, used by desktop MCP clients such as Claude Code, Cursor and VS Code (RFC 8252)."
+  },
+  {
    "fieldname": "seeded_blocked_defaults",
    "fieldtype": "Small Text",
    "label": "Seeded Blocked Defaults",
@@ -116,7 +123,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-16 10:00:00.000000",
- "modified": "2026-10-16 23:30:00.000000",
+ "modified": "2026-10-28 12:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",
@@ -128,6 +135,7 @@
   "allowed_roles",
   "blocked_doctypes",
   "allowed_redirect_uris",
+  "allow_loopback_redirects",
   "seeded_blocked_defaults",
   "write_section",
   "allow_write",

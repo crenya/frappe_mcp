@@ -15,6 +15,7 @@ import json
 import re
 import time
 import unicodedata
+from urllib.parse import urlsplit
 
 import frappe
 from frappe import _
@@ -45,6 +46,9 @@ MAX_CLIENT_NAME_LENGTH = 100
 MAX_CLIENTS_PER_DAY = 50  # global backstop
 REGISTER_LIMIT_PER_IP = 10
 REGISTER_WINDOW_SECONDS = 3600
+# RFC 8252 7.3: native apps (Claude Code, Cursor, VS Code, desktop MCP clients) receive the code on
+# a loopback listener whose port is chosen at run time, so these match on any port and path.
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 def www_authenticate_header():
@@ -125,7 +129,7 @@ def register():
 		return _error(400, "invalid_redirect_uri", _("redirect_uris must be a non-empty list of URIs"))
 	redirect_uris = list(dict.fromkeys(redirect_uris))
 	allowed = allowed_redirect_uris(settings)
-	rejected = [uri for uri in redirect_uris if uri not in allowed]
+	rejected = [uri for uri in redirect_uris if not is_redirect_allowed(uri, settings, allowed)]
 	if rejected:
 		return _error(400, "invalid_redirect_uri", _("One or more redirect URIs are not allowed"))
 
@@ -199,6 +203,28 @@ def sanitize_client_name(value):
 def allowed_redirect_uris(settings=None):
 	settings = settings or get_settings()
 	return {line.strip() for line in (settings.allowed_redirect_uris or "").splitlines() if line.strip()}
+
+
+def is_redirect_allowed(uri, settings=None, allowed=None):
+	settings = settings or get_settings()
+	if uri in (allowed if allowed is not None else allowed_redirect_uris(settings)):
+		return True
+	return bool(settings.get("allow_loopback_redirects")) and is_loopback_redirect(uri)
+
+
+def is_loopback_redirect(uri):
+	"""`http://127.0.0.1|localhost|[::1][:port]/path`, without credentials or a fragment."""
+	try:
+		parts = urlsplit(uri)
+		parts.port  # raises ValueError on a malformed port
+	except ValueError:
+		return False
+	return (
+		parts.scheme == "http"
+		and parts.hostname in LOOPBACK_HOSTS
+		and "@" not in parts.netloc
+		and not parts.fragment
+	)
 
 
 def _clients_created_today():

@@ -34,7 +34,7 @@
    "fieldname": "department",
    "fieldtype": "Select",
    "label": "Department",
-   "options": "Accounts\nHR\nSales\nProcurement\nGeneral",
+   "options": "Accounts\nHR\nSales\nCRM\nProcurement\nSupport\nGeneral",
    "default": "General",
    "in_list_view": 1,
    "in_standard_filter": 1

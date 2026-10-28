@@ -145,7 +145,12 @@ PLAYBOOK_TOOLS = {
 			"e.g. AR follow-up, supplier PO chasing). Check this before doing a recurring business task."
 		),
 		"inputSchema": schema(
-			{"department": {"type": "string", "enum": ["Accounts", "HR", "Sales", "Procurement", "General"]}}
+			{
+				"department": {
+					"type": "string",
+					"enum": ["Accounts", "HR", "Sales", "CRM", "Procurement", "Support", "General"],
+				}
+			}
 		),
 	},
 	"get_playbook": {

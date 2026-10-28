@@ -87,6 +87,28 @@
    "description": "Master switch for write tools and run_action. Off by default."
   },
   {
+   "fieldname": "write_mode",
+   "fieldtype": "Select",
+   "label": "Write Mode",
+   "options": "Full\nDrafts Only",
+   "default": "Full",
+   "description": "Drafts Only: the assistant can create and edit drafts, but any submit or cancel during an MCP call is refused, also through run_action. People post from ERPNext."
+  },
+  {
+   "fieldname": "max_document_amount",
+   "fieldtype": "Currency",
+   "label": "Max Document Amount",
+   "default": "0",
+   "description": "Refuse saving any document above this total (company currency: grand total, paid amount or total debit) during an MCP call. 0 = no limit."
+  },
+  {
+   "fieldname": "tag_mcp_documents",
+   "fieldtype": "Check",
+   "label": "Tag Documents Created via MCP",
+   "default": "1",
+   "description": "Adds the tag MCP to documents the assistant creates, so any list can be filtered by it."
+  },
+  {
    "fieldname": "write_allowed_roles",
    "fieldtype": "Table",
    "label": "Write Allowed Roles",
@@ -148,6 +170,9 @@
   "seeded_playbooks",
   "write_section",
   "allow_write",
+  "write_mode",
+  "max_document_amount",
+  "tag_mcp_documents",
   "write_allowed_roles",
   "write_blocked_doctypes",
   "blocked_methods",

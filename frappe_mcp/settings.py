@@ -24,6 +24,7 @@ DEFAULT_BLOCKED = [
 	"MCP Settings",
 	"MCP Request Log",
 	"MCP Playbook",
+	"MCP Digest",
 	# logs and system internals
 	"Access Log",
 	"Activity Log",

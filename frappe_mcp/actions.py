@@ -175,7 +175,7 @@ def _clean_args(action_args):
 
 def _refuse_blocked(doctype):
 	if is_blocked(doctype):
-		raise ToolError(_("DocType {0} is not available to Claude").format(doctype))
+		raise ToolError(_("DocType {0} is not available to the assistant").format(doctype))
 
 
 def _doc_dict(doc):

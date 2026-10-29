@@ -171,7 +171,7 @@ class TestWriteGuards(FrappeTestCase):
 		check_action_args({"doctype": "ToDo", "name": "x"})
 		check_action_args({"other": "User"})
 		for key in ("doctype", "dt", "reference_doctype", "ref_doctype", "parenttype"):
-			with self.assertRaisesRegex(ToolError, "not available to Claude"):
+			with self.assertRaisesRegex(ToolError, "not available to the assistant"):
 				check_action_args({key: "User"})
 
 	def test_audit_arguments_stay_valid_json(self):
@@ -282,7 +282,7 @@ class TestWriteGuards(FrappeTestCase):
 			{"args": json.dumps({"inner": json.dumps({"dt": "User"})})},
 		)
 		for args in refused:
-			with self.assertRaisesRegex(ToolError, "not available to Claude", msg=args):
+			with self.assertRaisesRegex(ToolError, "not available to the assistant", msg=args):
 				check_action_args(args)
 		check_action_args({"doc": json.dumps({"doctype": "ToDo", "reference_type": "Note"})})
 		check_action_args({"doc": "{not json", "other": "[1, 2"})

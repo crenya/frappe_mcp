@@ -30,7 +30,7 @@ class TestGuards(FrappeTestCase):
 	def test_blocked_doctype(self):
 		self.assertTrue(is_blocked("User"))
 		self.assertFalse(is_blocked("ToDo"))
-		with self.assertRaisesRegex(ToolError, "not available to Claude"):
+		with self.assertRaisesRegex(ToolError, "not available to the assistant"):
 			check_doctype("User")
 
 	def test_child_table_refused(self):
@@ -179,5 +179,5 @@ class TestGuards(FrappeTestCase):
 		self.assertTrue(frappe.get_meta("RQ Job").is_virtual)
 		with patch("frappe_mcp.guards.blocked_doctypes", return_value=unblocked):
 			self.assertFalse(is_blocked("RQ Job"))
-			with self.assertRaisesRegex(ToolError, "DocType RQ Job is not available to Claude"):
+			with self.assertRaisesRegex(ToolError, "DocType RQ Job is not available to the assistant"):
 				check_doctype("RQ Job")

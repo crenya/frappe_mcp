@@ -70,7 +70,15 @@ claude mcp add --transport http erp https://<site>/api/method/frappe_mcp.api.mcp
   --header "Authorization: token <api_key>:<api_secret>"
 ```
 
-**Codex** (`~/.codex/config.toml`), then `codex mcp login erp` for OAuth:
+**Codex** (CLI, IDE extension and the Codex tab in the ChatGPT app share `~/.codex/config.toml`). Adding the server detects OAuth and opens the ERPNext sign-in in your browser:
+
+```sh
+codex mcp add erp --url https://<site>/api/method/frappe_mcp.api.mcp
+codex mcp list            # erp ... enabled  OAuth
+codex mcp login erp       # sign in again later, e.g. as another user
+```
+
+Or in `config.toml` directly:
 
 ```toml
 [mcp_servers.erp]
@@ -79,7 +87,7 @@ url = "https://<site>/api/method/frappe_mcp.api.mcp"
 # env_http_headers = { "Authorization" = "ERP_MCP_AUTH" }
 ```
 
-**Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`.vscode/mcp.json`); leave out `headers` to sign in with OAuth:
+**Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`.vscode/mcp.json`, or Command Palette, MCP: Add Server, HTTP); leave out `headers` to sign in with OAuth:
 
 ```json
 { "mcpServers": { "erp": { "url": "https://<site>/api/method/frappe_mcp.api.mcp",
@@ -90,6 +98,29 @@ url = "https://<site>/api/method/frappe_mcp.api.mcp"
 { "servers": { "erp": { "type": "http", "url": "https://<site>/api/method/frappe_mcp.api.mcp",
   "headers": { "Authorization": "token <api_key>:<api_secret>" } } } }
 ```
+
+**Open-source coding agents** (OAuth unless noted; add the `Authorization: token <api_key>:<api_secret>` header where a client cannot sign in):
+
+| Client | Setup |
+|---|---|
+| OpenCode | `~/.config/opencode/opencode.jsonc`: `{ "mcp": { "erp": { "type": "remote", "url": "https://<site>/api/method/frappe_mcp.api.mcp", "enabled": true } } }`, then `opencode mcp auth erp` |
+| Gemini CLI | `~/.gemini/settings.json`: `{ "mcpServers": { "erp": { "httpUrl": "https://<site>/api/method/frappe_mcp.api.mcp" } } }`, then `/mcp auth erp` |
+| Continue | `~/.continue/config.yaml`: under `mcpServers`, `- name: erp`, `type: streamable-http`, `url: https://<site>/api/method/frappe_mcp.api.mcp` |
+| Goose | `goose configure`, Add Extension, Remote Extension (Streamable HTTP), paste the URL |
+| Cline, Roo Code, Kilo Code | MCP Servers panel, Remote Servers: type `streamableHttp`, the URL |
+| Pi Desktop and other desktop apps | Add a remote (Streamable HTTP) MCP server with the URL. If sign-in fails with a redirect error, copy `redirect_uri=` from the ERPNext sign-in page's address bar into **Allowed Redirect URIs**, or use the API key header |
+| Clients that only run local (stdio) servers | Command `npx`, args `-y mcp-remote https://<site>/api/method/frappe_mcp.api.mcp` |
+
+### Using it
+
+Once connected, just ask in plain language; the client picks the tools, and you see each call before anything is changed (unless you have allowed it):
+
+- "Which customers owe us more than 60 days? Draft a reminder for the top five." (`receivables_summary`, `customer_360`)
+- "Which purchase orders are late, and has anything been billed but not received?" (`overdue_purchase_orders`, `three_way_match`)
+- "Read the PDF attached to Purchase Invoice ACC-PINV-0012 and check it against the PO." (`read_attachment`)
+- "What is waiting in the support queue for me?" (`support_queue`)
+
+Playbooks give the same procedure to everyone: run one as a prompt (Claude Code `/mcp__erp__ar_follow_up`, VS Code `/mcp.erp.ar_follow_up`) or ask "list the playbooks and run ar_follow_up for ACME". To run one on a schedule, create an **MCP Agent**, press **Copy Prompt**, and paste it into a scheduled task of your client (a Claude routine, `codex exec "<prompt>"` from cron, and so on); see [Scheduled agents](#scheduled-agents).
 
 ## Tools
 

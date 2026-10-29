@@ -38,8 +38,10 @@ from frappe_mcp.guards import (
 	validate_fields,
 	validate_filters,
 )
+from frappe_mcp.hr_tools import HR_TOOLS
 from frappe_mcp.playbooks import PLAYBOOK_TOOLS
 from frappe_mcp.sales_tools import SALES_TOOLS
+from frappe_mcp.stock_tools import STOCK_TOOLS
 from frappe_mcp.support_tools import SUPPORT_TOOLS
 from frappe_mcp.utils import jsonable, schema
 from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
@@ -502,6 +504,8 @@ TOOLS.update(BUSINESS_TOOLS)
 TOOLS.update(SALES_TOOLS)
 TOOLS.update(BUYING_TOOLS)
 TOOLS.update(SUPPORT_TOOLS)
+TOOLS.update(HR_TOOLS)
+TOOLS.update(STOCK_TOOLS)
 TOOLS.update(ATTACHMENT_TOOLS)
 TOOLS.update(PLAYBOOK_TOOLS)
 TOOLS.update(AGENT_TASK_TOOLS)

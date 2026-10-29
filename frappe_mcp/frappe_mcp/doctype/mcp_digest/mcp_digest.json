@@ -32,7 +32,7 @@
    "fieldname": "tool",
    "fieldtype": "Select",
    "label": "Summary",
-   "options": "receivables_summary\noverdue_purchase_orders\ncrm_pipeline\nsupport_queue",
+   "options": "receivables_summary\noverdue_purchase_orders\ncrm_pipeline\nsupport_queue\nhr_overview\nstock_reorder",
    "reqd": 1,
    "in_list_view": 1
   },
@@ -113,7 +113,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-28 12:00:00.000000",
- "modified": "2026-10-28 12:00:00.000000",
+ "modified": "2026-10-29 12:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",

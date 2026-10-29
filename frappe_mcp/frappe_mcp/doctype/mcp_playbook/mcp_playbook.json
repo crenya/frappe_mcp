@@ -34,7 +34,7 @@
    "fieldname": "department",
    "fieldtype": "Select",
    "label": "Department",
-   "options": "Accounts\nHR\nSales\nCRM\nProcurement\nSupport\nGeneral",
+   "options": "Accounts\nHR\nSales\nCRM\nProcurement\nStock\nSupport\nGeneral",
    "default": "General",
    "in_list_view": 1,
    "in_standard_filter": 1
@@ -90,7 +90,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-28 12:00:00.000000",
- "modified": "2026-10-28 12:00:00.000000",
+ "modified": "2026-10-29 12:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",

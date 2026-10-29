@@ -148,7 +148,7 @@ PLAYBOOK_TOOLS = {
 			{
 				"department": {
 					"type": "string",
-					"enum": ["Accounts", "HR", "Sales", "CRM", "Procurement", "Support", "General"],
+					"enum": ["Accounts", "HR", "Sales", "CRM", "Procurement", "Stock", "Support", "General"],
 				}
 			}
 		),

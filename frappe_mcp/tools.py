@@ -17,6 +17,7 @@ from frappe_mcp.agent_tasks import AGENT_TASK_TOOLS
 from frappe_mcp.attachments import ATTACHMENT_TOOLS
 from frappe_mcp.business_tools import BUSINESS_TOOLS
 from frappe_mcp.buying_tools import BUYING_TOOLS
+from frappe_mcp.day_tools import DAY_TOOLS
 from frappe_mcp.guards import (
 	NON_DATA_FIELDTYPES,
 	STANDARD_FIELDS,
@@ -505,6 +506,7 @@ TOOLS.update(SALES_TOOLS)
 TOOLS.update(BUYING_TOOLS)
 TOOLS.update(SUPPORT_TOOLS)
 TOOLS.update(HR_TOOLS)
+TOOLS.update(DAY_TOOLS)
 TOOLS.update(STOCK_TOOLS)
 TOOLS.update(ATTACHMENT_TOOLS)
 TOOLS.update(PLAYBOOK_TOOLS)

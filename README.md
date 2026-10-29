@@ -115,6 +115,7 @@ url = "https://<site>/api/method/frappe_mcp.api.mcp"
 
 Once connected, just ask in plain language; the client picks the tools, and you see each call before anything is changed (unless you have allowed it):
 
+- "What needs me today?" (`my_day`)
 - "Which customers owe us more than 60 days? Draft a reminder for the top five." (`receivables_summary`, `customer_360`)
 - "Which purchase orders are late, and has anything been billed but not received?" (`overdue_purchase_orders`, `three_way_match`)
 - "Read the PDF attached to Purchase Invoice ACC-PINV-0012 and check it against the PO." (`read_attachment`)
@@ -143,6 +144,7 @@ Playbooks give the same procedure to everyone: run one as a prompt (Claude Code 
 | `delete_document` | Delete a document (Frappe refuses submitted ones) |
 | `list_actions` | UI actions (whitelisted functions and document methods) of a DocType |
 | `run_action` | Run a whitelisted function or document method, like pressing a button |
+| `my_day` | What needs the signed-in user today, most urgent first, limited to what they may read: approvals waiting for them (workflow, leave, expenses), their due ToDos, overdue receivables and payables due this week, HR gaps (open leave, employees without a salary structure, holiday lists ending), tickets past SLA, unassigned or assigned to them, late POs and stock to reorder. Each item has a ready follow-up prompt |
 | `receivables_summary` | AR aging by customer and currency (not due, 1-30, 31-60, 61-90, over 90 days) with totals. ERPNext only |
 | `overdue_purchase_orders` | Submitted POs not fully received past their Required By date, with days late per supplier. ERPNext only |
 | `customer_360` | One customer: profile, receivables, 12-month sales vs the year before, orders, quotations, opportunities, last payment. ERPNext only |

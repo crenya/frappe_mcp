@@ -13,7 +13,7 @@ concurrency:
 jobs:
   # the shared Frappe CI of crenya_ci (parallel-safe on crenya-ci; one fix reaches every app)
   server:
-    uses: crenya/crenya_ci/.github/workflows/frappe-app.yml@feat/reusable-workflows
+    uses: crenya/crenya_ci/.github/workflows/frappe-app.yml@v1
     with:
       app: frappe_mcp
       frappe_versions: '["version-15"]'

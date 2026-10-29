@@ -204,6 +204,30 @@ def validate_fields(doctype, fields):
 	return list(fields)
 
 
+def split_fields(doctype, fields):
+	"""Like validate_fields, but a field that does not exist or may not be read is skipped and
+	explained instead of failing the call: returns (fields, {skipped field: reason}). Malformed names
+	still raise, and filters stay strict, because dropping a filter would change the answer."""
+	if fields is None:
+		return None, {}
+	if not isinstance(fields, list | tuple):
+		raise ToolError(_("fields must be a list of field names"))
+	meta = frappe.get_meta(doctype)
+	permlevels = readable_permlevels(meta)
+	keep, skipped = [], {}
+	for fieldname in fields:
+		if not isinstance(fieldname, str) or not FIELDNAME_RE.match(fieldname):
+			raise ToolError(_("Invalid field name: {0}").format(repr(fieldname)))
+		try:
+			get_fieldtype(meta, fieldname, permlevels)
+		except ToolError as e:
+			skipped[fieldname] = str(e)
+			continue
+		if fieldname not in keep:
+			keep.append(fieldname)
+	return keep, skipped
+
+
 def _normalise_operator(op):
 	if not isinstance(op, str) or op.strip().lower() not in FILTER_OPERATORS:
 		raise ToolError(

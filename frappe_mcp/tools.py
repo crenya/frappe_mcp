@@ -34,6 +34,7 @@ from frappe_mcp.guards import (
 	is_blocked,
 	parse_order_by,
 	readable_permlevels,
+	split_fields,
 	strip_secrets,
 	stripped_document,
 	to_tool_error,
@@ -175,7 +176,8 @@ def search_documents(*, doctype, filters=None, fields=None, order_by=None, limit
 	doctype = meta.name
 	_not_single(meta)
 	filters = add_reference_filters(meta, validate_filters(doctype, filters))
-	fields = validate_fields(doctype, fields) or _default_fields(meta)
+	fields, skipped = split_fields(doctype, fields)
+	fields = fields or _default_fields(meta)
 	order_by = parse_order_by(doctype, order_by)
 	limit = clamp_limit(limit)
 	try:
@@ -191,9 +193,11 @@ def search_documents(*, doctype, filters=None, fields=None, order_by=None, limit
 		limit_start=start,
 		limit_page_length=limit,
 	)
-	return jsonable(
-		{"doctype": doctype, "rows": rows, "count_returned": len(rows), "limit": limit, "start": start}
-	)
+	result = {"doctype": doctype, "rows": rows, "count_returned": len(rows), "limit": limit, "start": start}
+	if skipped:
+		# answered without them instead of failing; the reasons name the closest real fields
+		result["skipped_fields"] = skipped
+	return jsonable(result)
 
 
 def get_document(*, doctype, name):

@@ -243,9 +243,7 @@ def _active_employees():
 
 
 def _salary_structures(user, as_of):
-	employees = _active_employees()
-	if not employees:
-		return []
+	# assignments first: a user who may not read them is skipped even when there are no employees yet
 	assigned = {
 		r.employee
 		for r in query(
@@ -254,6 +252,9 @@ def _salary_structures(user, as_of):
 			["employee"],
 		)
 	}
+	employees = _active_employees()
+	if not employees:
+		return []
 	missing = [e for e in employees if e.name not in assigned]
 	if not missing:
 		return []

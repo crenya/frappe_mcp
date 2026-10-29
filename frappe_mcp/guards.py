@@ -5,6 +5,7 @@ DocType names, field names, filters, ordering and limits are validated against t
 DocType meta so that no raw SQL fragment supplied by the client is ever used.
 """
 
+import difflib
 import json
 import re
 
@@ -26,6 +27,10 @@ STANDARD_FIELDS = {
 	"docstatus": "Int",
 	"idx": "Int",
 }
+
+# standard columns that may be read, filtered and sorted on but are never written through these tools;
+# _assign holds the JSON list of assigned users (the list view's "Assigned To")
+QUERY_ONLY_FIELDS = {"_assign": "Text"}
 
 # fieldtypes that have no column / are not data
 NON_DATA_FIELDTYPES = {
@@ -108,12 +113,12 @@ def check_doctype(doctype, ptype: str = "read", allow_child: bool = False):
 		raise ToolError(_("Unknown DocType: {0}").format(doctype))
 
 	if is_blocked(doctype):
-		raise ToolError(_("DocType {0} is not available to Claude").format(doctype))
+		raise ToolError(_("DocType {0} is not available to the assistant").format(doctype))
 
 	meta = frappe.get_meta(doctype)
 	# virtual DocTypes (RQ Job, Recorder, ...) are served by controller code, not the database
 	if meta.is_virtual:
-		raise ToolError(_("DocType {0} is not available to Claude").format(doctype))
+		raise ToolError(_("DocType {0} is not available to the assistant").format(doctype))
 	if meta.istable and not allow_child:
 		parents = frappe.get_all(
 			"DocField",
@@ -138,6 +143,30 @@ def readable_permlevels(meta):
 	return set(meta.get_permlevel_access("read"))
 
 
+def unknown_field_message(meta, fieldname):
+	"""Name the closest real fields, so the caller can correct itself in one step instead of guessing."""
+	names = [
+		df.fieldname
+		for df in meta.fields
+		if df.fieldtype not in NON_DATA_FIELDTYPES and not getattr(df, "is_virtual", 0)
+	]
+	by_label = {(df.label or "").lower(): df.fieldname for df in meta.fields if df.fieldname in names}
+	close = difflib.get_close_matches(fieldname, names, n=3, cutoff=0.6)
+	close += [
+		by_label[label]
+		for label in difflib.get_close_matches(
+			fieldname.replace("_", " ").lower(), list(by_label), n=2, cutoff=0.6
+		)
+		if by_label[label] not in close
+	]
+	message = _("Unknown field {0} in {1}.").format(fieldname, meta.name)
+	if close:
+		message += " " + _("Did you mean: {0}?").format(", ".join(close))
+	elif len(names) <= 40:
+		message += " " + _("Its fields: {0}.").format(", ".join(names))
+	return message + " " + _("describe_doctype lists every field.")
+
+
 def get_fieldtype(meta, fieldname, permlevels=None):
 	"""Return the fieldtype of a queryable data field or raise ToolError."""
 	if not isinstance(fieldname, str) or not FIELDNAME_RE.match(fieldname):
@@ -145,10 +174,12 @@ def get_fieldtype(meta, fieldname, permlevels=None):
 
 	if fieldname in STANDARD_FIELDS:
 		return STANDARD_FIELDS[fieldname]
+	if fieldname in QUERY_ONLY_FIELDS:
+		return QUERY_ONLY_FIELDS[fieldname]
 
 	df = meta.get_field(fieldname)
 	if not df or df.fieldtype in NON_DATA_FIELDTYPES or getattr(df, "is_virtual", 0):
-		raise ToolError(_("Unknown field {0} in {1}").format(fieldname, meta.name))
+		raise ToolError(unknown_field_message(meta, fieldname))
 
 	if df.fieldtype == "Password":
 		raise ToolError(_("Field {0} is not available").format(fieldname))
@@ -330,7 +361,9 @@ def check_reference_values(meta, doc):
 	for fieldname in reference_fields(meta):
 		if is_blocked(doc.get(fieldname)):
 			raise ToolError(
-				_("{0} {1} refers to a DocType that is not available to Claude").format(meta.name, doc.name)
+				_("{0} {1} refers to a DocType that is not available to the assistant").format(
+					meta.name, doc.name
+				)
 			)
 
 
@@ -339,7 +372,7 @@ def _check_dynamic_links(meta, row):
 	for df in meta.fields:
 		if df.fieldtype == "Dynamic Link" and df.options and is_blocked(row.get(df.options)):
 			raise ToolError(
-				_("Field {0} of {1} refers to a DocType that is not available to Claude").format(
+				_("Field {0} of {1} refers to a DocType that is not available to the assistant").format(
 					df.options, meta.name
 				)
 			)
@@ -515,7 +548,7 @@ def _scan_doctype_args(value, depth=0):
 			if key in ACTION_DOCTYPE_KEYS:
 				for name in _doctype_values(item):
 					if is_blocked(name):
-						raise ToolError(_("DocType {0} is not available to Claude").format(name))
+						raise ToolError(_("DocType {0} is not available to the assistant").format(name))
 			_scan_doctype_args(item, depth + 1)
 	elif isinstance(value, list | tuple):
 		for item in value:

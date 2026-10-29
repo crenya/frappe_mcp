@@ -476,15 +476,15 @@ class TestActions(FrappeTestCase):
 		# without the method block, the nested argument scan still refuses it
 		self._unblock("frappe.desk.doctype.number_card.*")
 		for doc in (json.dumps(card), card):
-			with self.assertRaisesRegex(ToolError, "not available to Claude"):
+			with self.assertRaisesRegex(ToolError, "not available to the assistant"):
 				_call("run_action", method=method, args={"doc": doc, "filters": "[]"})
 
 	def test_nested_json_doc_with_blocked_doctype_refused(self):
 		doc = json.dumps({"doctype": "User", "name": "Administrator", "items": []})
-		with self.assertRaisesRegex(ToolError, "not available to Claude"):
+		with self.assertRaisesRegex(ToolError, "not available to the assistant"):
 			_call("run_action", method="frappe.model.workflow.get_transitions", args={"doc": doc})
 		nested = json.dumps({"doctype": "ToDo", "rows": [{"reference_type": "Error Log"}]})
-		with self.assertRaisesRegex(ToolError, "not available to Claude"):
+		with self.assertRaisesRegex(ToolError, "not available to the assistant"):
 			_call("run_action", method="frappe.model.workflow.get_transitions", args={"doc": nested})
 
 	def test_controller_functions_of_protected_doctypes_refused(self):

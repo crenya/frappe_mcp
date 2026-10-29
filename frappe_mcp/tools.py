@@ -20,6 +20,7 @@ from frappe_mcp.buying_tools import BUYING_TOOLS
 from frappe_mcp.day_tools import DAY_TOOLS
 from frappe_mcp.guards import (
 	NON_DATA_FIELDTYPES,
+	QUERY_ONLY_FIELDS,
 	STANDARD_FIELDS,
 	TABLE_FIELDTYPES,
 	ToolError,
@@ -40,6 +41,7 @@ from frappe_mcp.guards import (
 	validate_filters,
 )
 from frappe_mcp.hr_tools import HR_TOOLS
+from frappe_mcp.people_tools import PEOPLE_TOOLS
 from frappe_mcp.playbooks import PLAYBOOK_TOOLS
 from frappe_mcp.sales_tools import SALES_TOOLS
 from frappe_mcp.stock_tools import STOCK_TOOLS
@@ -143,7 +145,7 @@ def describe_doctype(*, doctype):
 			"is_submittable": meta.is_submittable,
 			"issingle": meta.issingle,
 			"title_field": meta.title_field,
-			"standard_fields": list(STANDARD_FIELDS),
+			"standard_fields": [*STANDARD_FIELDS, *QUERY_ONLY_FIELDS],
 			"fields": fields,
 			"child_tables": child_tables,
 		}
@@ -278,7 +280,7 @@ def _report_allowed(report):
 	if not report.ref_doctype or not frappe.db.exists("DocType", report.ref_doctype):
 		return _("Report {0} has no valid reference DocType").format(report.name)
 	if is_blocked(report.ref_doctype):
-		return _("Report {0} is not available to Claude").format(report.name)
+		return _("Report {0} is not available to the assistant").format(report.name)
 	if not frappe.has_permission(report.ref_doctype, "report"):
 		return _("No permission to run report {0}").format(report.name)
 	if not frappe.get_doc("Report", report.name).is_permitted():
@@ -318,7 +320,7 @@ def _check_report_filters(filters):
 			if isinstance(v, dict):
 				raise ToolError(_("Invalid report filter value"))
 			if is_blocked(v):
-				raise ToolError(_("DocType {0} is not available to Claude").format(v))
+				raise ToolError(_("DocType {0} is not available to the assistant").format(v))
 	return filters
 
 
@@ -507,6 +509,7 @@ TOOLS.update(BUYING_TOOLS)
 TOOLS.update(SUPPORT_TOOLS)
 TOOLS.update(HR_TOOLS)
 TOOLS.update(DAY_TOOLS)
+TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(STOCK_TOOLS)
 TOOLS.update(ATTACHMENT_TOOLS)
 TOOLS.update(PLAYBOOK_TOOLS)

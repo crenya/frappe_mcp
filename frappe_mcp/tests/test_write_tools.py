@@ -307,7 +307,7 @@ class TestWriteTools(FrappeTestCase):
 			_call("update_document", doctype="ToDo", name=name.upper(), values={"description": "y"})
 
 	def test_blocked_doctype_refused(self):
-		with self.assertRaisesRegex(ToolError, "not available to Claude"):
+		with self.assertRaisesRegex(ToolError, "not available to the assistant"):
 			_call("create_document", doctype="User", values={"email": "x@example.com", "first_name": "x"})
 
 	def test_unknown_and_forbidden_fields_refused(self):
@@ -564,10 +564,10 @@ class TestWriteTools(FrappeTestCase):
 			)
 
 	def test_child_dynamic_link_to_blocked_doctype_refused(self):
-		with self.assertRaisesRegex(ToolError, "not available to Claude"):
+		with self.assertRaisesRegex(ToolError, "not available to the assistant"):
 			self._new_parent(items=[{"ref_type": "User", "ref_name": "Administrator"}])
 		name = self._new_parent(items=[{"ref_type": "ToDo"}])["name"]
-		with self.assertRaisesRegex(ToolError, "not available to Claude"):
+		with self.assertRaisesRegex(ToolError, "not available to the assistant"):
 			_call(
 				"update_document",
 				doctype=PARENT_DT,

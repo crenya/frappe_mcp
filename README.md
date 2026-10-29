@@ -144,6 +144,7 @@ Playbooks give the same procedure to everyone: run one as a prompt (Claude Code 
 | `delete_document` | Delete a document (Frappe refuses submitted ones) |
 | `list_actions` | UI actions (whitelisted functions and document methods) of a DocType |
 | `run_action` | Run a whitelisted function or document method, like pressing a button |
+| `find_users` | Colleagues' user IDs by part of a name or email, for assigning or sharing. Only enabled system users' ID and full name, as in the Assign To box (User itself stays blocked) |
 | `my_day` | What needs the signed-in user today, most urgent first, limited to what they may read: approvals waiting for them (workflow, leave, expenses), their due ToDos, overdue receivables and payables due this week, HR gaps (open leave, employees without a salary structure, holiday lists ending), tickets past SLA, unassigned or assigned to them, late POs and stock to reorder. Each item has a ready follow-up prompt |
 | `receivables_summary` | AR aging by customer and currency (not due, 1-30, 31-60, 61-90, over 90 days) with totals. ERPNext only |
 | `overdue_purchase_orders` | Submitted POs not fully received past their Required By date, with days late per supplier. ERPNext only |

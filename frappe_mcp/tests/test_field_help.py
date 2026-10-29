@@ -70,3 +70,26 @@ class TestFindUsers(FrappeTestCase):
 
 	def test_through_call_tool(self):
 		self.assertIn("users", call_tool("find_users", {"query": "Arun"}))
+
+
+class TestSkippedFields(FrappeTestCase):
+	def test_unknown_display_fields_are_skipped_and_explained(self):
+		result = call_tool(
+			"search_documents", {"doctype": "ToDo", "fields": ["name", "status", "progress"], "limit": 2}
+		)
+		self.assertIn("progress", result["skipped_fields"])
+		self.assertIn("Unknown field progress in ToDo", result["skipped_fields"]["progress"])
+		for row in result["rows"]:
+			self.assertEqual(set(row), {"name", "status"})
+
+	def test_only_unknown_fields_fall_back_to_defaults(self):
+		result = call_tool("search_documents", {"doctype": "ToDo", "fields": ["progress"], "limit": 1})
+		self.assertIn("progress", result["skipped_fields"])
+
+	def test_filters_stay_strict(self):
+		with self.assertRaisesRegex(ToolError, "Unknown field progress"):
+			call_tool("search_documents", {"doctype": "ToDo", "filters": [["progress", ">", 50]]})
+
+	def test_malformed_names_still_fail(self):
+		with self.assertRaises(ToolError):
+			call_tool("search_documents", {"doctype": "ToDo", "fields": ["sum(x)"]})

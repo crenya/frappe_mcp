@@ -63,6 +63,9 @@ class TestMyDay(FrappeTestCase):
 			self.assertLessEqual(len(item["records"]), day_tools.RECORDS_PER_ITEM)
 
 	def test_a_blocked_doctype_hides_only_its_own_check(self):
+		# Salary Structure Assignment and Leave Application are HRMS's; without it my_day leaves the checks out
+		if not frappe.db.exists("DocType", "Salary Structure Assignment"):
+			self.skipTest("HRMS is not installed")
 		real = day_tools.query
 
 		def blocking(doctype, *args, **kwargs):

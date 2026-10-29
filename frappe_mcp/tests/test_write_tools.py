@@ -507,14 +507,18 @@ class TestWriteTools(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value(PARENT_DT, hidden, "subject"), "s")
 
 	def test_write_blocked_doctypes(self):
-		with self.assertRaisesRegex(ToolError, "DocType System Settings cannot be changed through Claude"):
+		with self.assertRaisesRegex(
+			ToolError, "DocType System Settings cannot be changed through the assistant"
+		):
 			_call(
 				"update_document",
 				doctype="System Settings",
 				name="System Settings",
 				values={"country": "India"},
 			)
-		with self.assertRaisesRegex(ToolError, "DocType Custom DocPerm cannot be changed through Claude"):
+		with self.assertRaisesRegex(
+			ToolError, "DocType Custom DocPerm cannot be changed through the assistant"
+		):
 			_call(
 				"create_document",
 				doctype="Custom DocPerm",
@@ -526,7 +530,7 @@ class TestWriteTools(FrappeTestCase):
 			"System Settings",
 		)
 		self._settings(write_blocked=[*self._orig[2], CHILD_DT])
-		with self.assertRaisesRegex(ToolError, f"DocType {CHILD_DT} cannot be changed through Claude"):
+		with self.assertRaisesRegex(ToolError, f"DocType {CHILD_DT} cannot be changed through the assistant"):
 			self._new_parent(items=[{"row_value": "a"}])
 
 	def test_file_write_blocked_by_default(self):
@@ -537,9 +541,9 @@ class TestWriteTools(FrappeTestCase):
 		file = frappe.get_doc(
 			{"doctype": "File", "file_name": "_mcp_blocked.txt", "content": "x", "is_private": 1}
 		).insert()
-		with self.assertRaisesRegex(ToolError, "DocType File cannot be changed through Claude"):
+		with self.assertRaisesRegex(ToolError, "DocType File cannot be changed through the assistant"):
 			_call("update_document", doctype="File", name=file.name, values={"is_private": 0})
-		with self.assertRaisesRegex(ToolError, "DocType Page cannot be changed through Claude"):
+		with self.assertRaisesRegex(ToolError, "DocType Page cannot be changed through the assistant"):
 			_call("create_document", doctype="Page", values={"page_name": "_mcp_page", "module": "Desk"})
 
 	def test_read_only_and_nested_set_fields_refused(self):

@@ -405,7 +405,7 @@ def is_write_blocked(doctype) -> bool:
 
 def check_write_blocked(doctype) -> None:
 	if is_write_blocked(doctype):
-		raise ToolError(_("DocType {0} cannot be changed through Claude").format(doctype))
+		raise ToolError(_("DocType {0} cannot be changed through the assistant").format(doctype))
 
 
 def check_write_access() -> None:
@@ -415,7 +415,7 @@ def check_write_access() -> None:
 		raise ToolError(_("Write access is disabled in MCP Settings"))
 	roles = {row.role for row in settings.get("write_allowed_roles") or [] if row.role}
 	if roles and frappe.session.user != "Administrator" and not roles & set(frappe.get_roles()):
-		raise ToolError(_("You are not allowed to make changes through Claude"))
+		raise ToolError(_("You are not allowed to make changes through the assistant"))
 
 
 def blocked_methods() -> list[str]:

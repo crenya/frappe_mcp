@@ -276,7 +276,7 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 def _report_allowed(report):
 	"""report: dict-like with name, ref_doctype and prepared_report. Returns error message or None."""
 	if report.prepared_report:
-		return _("This report runs in the background and can't be used from Claude")
+		return _("This report runs in the background and can't be used from the assistant")
 	if not report.ref_doctype or not frappe.db.exists("DocType", report.ref_doctype):
 		return _("Report {0} has no valid reference DocType").format(report.name)
 	if is_blocked(report.ref_doctype):

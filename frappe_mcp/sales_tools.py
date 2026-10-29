@@ -1,4 +1,5 @@
-"""Read-only Sales and CRM answers: one customer at a glance, and the lead / opportunity pipeline.
+"""Read-only Sales and CRM answers: one customer at a glance, and the lead / opportunity pipeline
+(ERPNext Lead and Opportunity, and the Frappe CRM app's CRM Lead and CRM Deal when installed).
 
 Each part of an answer is permission-checked on its own: a part the user may not read is
 returned as {"error": ...} instead of failing the whole call.
@@ -227,6 +228,119 @@ def _leads(company, owner, as_of, stale_days, limit):
 	}
 
 
+def _status_types(doctype):
+	"""Frappe CRM statuses are records with a type (Open, Ongoing, On Hold, Won, Lost) and, for deals,
+	a probability; older versions have no type, so Won/Lost are recognised by name."""
+	fields = ["name"] + [f for f in ("type", "probability") if frappe.get_meta(doctype).has_field(f)]
+	rows = frappe.get_all(doctype, fields=fields)
+	for row in rows:
+		row.type = row.get("type") or (row.name if row.name in ("Won", "Lost") else "Open")
+	return {row.name: row for row in rows}
+
+
+def _crm_deals(owner, as_of, stale_days, limit):
+	statuses = _status_types("CRM Deal Status")
+	closed = [name for name, row in statuses.items() if row.type in ("Won", "Lost")]
+	filters = [["status", "not in", closed or [""]]]
+	if owner:
+		filters.append(["deal_owner", "=", owner])
+	rows = query(
+		"CRM Deal",
+		filters,
+		[
+			"name",
+			"organization",
+			"lead_name",
+			"status",
+			"deal_owner",
+			"currency",
+			"exchange_rate",
+			"deal_value",
+			"expected_deal_value",
+			"annual_revenue",
+			"probability",
+			"expected_closure_date",
+			"sla_status",
+			"response_by",
+			"modified",
+		],
+		"modified desc",
+	)
+	stages, overdue, stale, sla_failed = {}, [], [], []
+	for row in rows:
+		status = statuses.get(row.status) or frappe._dict()
+		amount = flt(row.get("deal_value") or row.get("expected_deal_value") or row.get("annual_revenue"))
+		amount *= flt(row.get("exchange_rate")) or 1
+		probability = flt(row.get("probability") or status.get("probability"))
+		bucket = stages.setdefault(
+			row.status,
+			{"status": row.status, "type": status.get("type"), "count": 0, "amount": 0.0, "weighted": 0.0},
+		)
+		bucket["count"] += 1
+		bucket["amount"] += amount
+		bucket["weighted"] += amount * probability / 100
+		if row.get("expected_closure_date") and getdate(row.expected_closure_date) < as_of:
+			row.days_past_closing = date_diff(as_of, row.expected_closure_date)
+			overdue.append(row)
+		idle = date_diff(as_of, row.modified)
+		if idle >= stale_days:
+			row.days_idle = idle
+			stale.append(row)
+		if row.get("sla_status") == "Failed":
+			sla_failed.append(row)
+	return {
+		"open_count": len(rows),
+		"by_status": sorted(stages.values(), key=lambda s: -s["amount"]),
+		"past_expected_closing": sorted(overdue, key=lambda r: -r.days_past_closing)[:limit],
+		"stale": sorted(stale, key=lambda r: -r.days_idle)[:limit],
+		"sla_failed": sla_failed[:limit],
+		"amount_currency": "base currency (deal value x exchange rate)",
+	}
+
+
+def _crm_leads(owner, as_of, limit):
+	statuses = _status_types("CRM Lead Status")
+	closed = [name for name, row in statuses.items() if row.type in ("Won", "Lost")]
+	filters = [["converted", "=", 0], ["status", "not in", closed or [""]]]
+	if owner:
+		filters.append(["lead_owner", "=", owner])
+	rows = query(
+		"CRM Lead",
+		filters,
+		[
+			"name",
+			"lead_name",
+			"organization",
+			"status",
+			"source",
+			"lead_owner",
+			"email",
+			"mobile_no",
+			"lead_temperature",
+			"sla_status",
+			"first_responded_on",
+			"creation",
+			"modified",
+		],
+		"creation desc",
+	)
+	sources, unworked = {}, []
+	for row in rows:
+		source = row.get("source") or _("(no source)")
+		sources[source] = sources.get(source, 0) + 1
+		status_type = (statuses.get(row.status) or frappe._dict()).get("type")
+		if status_type == "Open" or ("first_responded_on" in row and not row.first_responded_on):
+			row.days_waiting = date_diff(as_of, row.creation)
+			unworked.append(row)
+	return {
+		"open_count": len(rows),
+		"not_contacted_rule": _("status of type Open, or no first response yet; oldest first"),
+		"by_source": [{"source": k, "count": v} for k, v in sorted(sources.items(), key=lambda kv: -kv[1])],
+		"not_contacted": sorted(unworked, key=lambda r: -r.days_waiting)[:limit],
+		"sla_failed": [r for r in rows if r.get("sla_status") == "Failed"][:limit],
+	}
+
+
 def crm_pipeline(*, company=None, owner=None, as_of=None, stale_days=None, limit=None):
 	as_of = _as_of(as_of)
 	limit = clamp_limit(limit)
@@ -240,10 +354,21 @@ def crm_pipeline(*, company=None, owner=None, as_of=None, stale_days=None, limit
 		{
 			"as_of": getdate(as_of),
 			"stale_days": stale_days,
-			"opportunities": section(_opportunities, company, owner, as_of, stale_days, limit),
-			"leads": section(_leads, company, owner, as_of, stale_days, limit),
+			**_present(
+				"Opportunity", opportunities=lambda: _opportunities(company, owner, as_of, stale_days, limit)
+			),
+			**_present("Lead", leads=lambda: _leads(company, owner, as_of, stale_days, limit)),
+			**_present("CRM Deal", crm_deals=lambda: _crm_deals(owner, as_of, stale_days, limit)),
+			**_present("CRM Lead", crm_leads=lambda: _crm_leads(owner, as_of, limit)),
 		}
 	)
+
+
+def _present(doctype, **part):
+	"""The part, run as a section, when its DocType exists (ERPNext and Frappe CRM are optional)."""
+	if not frappe.db.exists("DocType", doctype):
+		return {}
+	return {key: section(fn) for key, fn in part.items()}
 
 
 _DATE = {"type": "string", "description": "YYYY-MM-DD, default today"}
@@ -267,13 +392,15 @@ SALES_TOOLS = {
 	},
 	"crm_pipeline": {
 		"func": crm_pipeline,
-		"requires": ["Opportunity", "Lead"],
+		"requires_any": ["Opportunity", "CRM Deal"],
 		"annotations": READ_ANNOTATIONS,
 		"title": "CRM Pipeline",
 		"description": (
 			"Open opportunities by sales stage (count, amount, probability-weighted amount), those past "
 			"their expected closing date, those idle for stale_days, plus open leads by source and leads "
-			"not yet contacted. Use for pipeline reviews and CRM follow-up."
+			"not yet contacted. Covers ERPNext (opportunities, leads) and the Frappe CRM app (crm_deals, "
+			"crm_leads, with SLA failures) when installed. Use for pipeline reviews and CRM follow-up. "
+			"company applies to ERPNext only."
 		),
 		"inputSchema": schema(
 			{

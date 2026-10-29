@@ -70,6 +70,62 @@ LAYOUT = {
 			("leads", "not_contacted"),
 			["lead_name", "company_name", "source", "lead_owner", "days_waiting"],
 		),
+		(
+			"Open deals by status (Frappe CRM)",
+			("crm_deals", "by_status"),
+			["status", "count", "amount", "weighted"],
+		),
+		(
+			"Deals past expected closure",
+			("crm_deals", "past_expected_closing"),
+			["name", "organization", "status", "deal_owner", "expected_closure_date", "days_past_closing"],
+		),
+		(
+			"Deals with a failed SLA",
+			("crm_deals", "sla_failed"),
+			["name", "organization", "status", "deal_owner"],
+		),
+		(
+			"CRM leads not contacted",
+			("crm_leads", "not_contacted"),
+			["lead_name", "organization", "source", "lead_owner", "days_waiting"],
+		),
+	],
+	"hr_overview": [
+		(
+			"On leave today",
+			("leave", "on_leave_today"),
+			["employee_name", "department", "leave_type", "from_date", "to_date"],
+		),
+		(
+			"Leave waiting for approval",
+			("leave", "pending_approval"),
+			["employee_name", "leave_type", "from_date", "to_date", "leave_approver", "days_waiting"],
+		),
+		("Attendance not marked", ("attendance", "not_marked"), ["employee_name", "department"]),
+		(
+			"Expense claims waiting for approval",
+			("expense_claims", "oldest"),
+			["employee_name", "total_claimed_amount", "expense_approver", "days_waiting"],
+		),
+		("Coming up", ("upcoming",), ["date", "event", "employee_name", "department"]),
+	],
+	"stock_reorder": [
+		(
+			"To reorder, most urgent first",
+			("rows",),
+			[
+				"item_code",
+				"item_name",
+				"warehouse",
+				"projected_qty",
+				"days_of_cover",
+				"suggested_qty",
+				"material_request_type",
+				"estimated_value",
+				"reason",
+			],
+		),
 	],
 	"support_queue": [
 		(
@@ -155,8 +211,11 @@ def _cell(value):
 
 
 def _get(result, path):
+	"""The rows at `path`, or the {"error": ...} of the part that failed on the way."""
 	for key in path:
-		result = result.get(key) if isinstance(result, dict) else None
+		if not isinstance(result, dict) or result.get("error"):
+			return result
+		result = result.get(key)
 	return result
 
 
@@ -178,6 +237,8 @@ def render(digest, result):
 			f"<h4>{_('Totals')}</h4><table style='border-collapse:collapse'><tr>{head}</tr>{body}</table>"
 		)
 	for heading, path, cols in LAYOUT[digest.tool]:
+		if path[0] not in result:  # a part for an app the site does not have (e.g. Frappe CRM)
+			continue
 		rows = _get(result, path)
 		if isinstance(rows, dict) and rows.get("error"):
 			parts.append(f"<h4>{escape_html(heading)}</h4><p>{escape_html(rows['error'])}</p>")

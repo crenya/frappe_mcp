@@ -61,6 +61,30 @@ class TestDigests(FrappeTestCase):
 		self.assertIn("ar_follow_up", html)
 		self.assertIn("Built with the permissions of Administrator", html)
 
+	def test_render_department_summaries(self):
+		html = digests.render(
+			_digest(tool="hr_overview", arguments="{}"),
+			{
+				"as_of": "2026-10-29",
+				"leave": {"error": "No permission to read Leave Application"},
+				"attendance": {"not_marked": [{"employee_name": "Asha", "department": "Sales"}]},
+				"expense_claims": {"oldest": []},
+				"upcoming": [{"date": "2026-11-02", "event": "birthday", "employee_name": "Ravi"}],
+			},
+		)
+		self.assertEqual(html.count("No permission to read Leave Application"), 2)  # both leave tables
+		self.assertIn("Asha", html)
+		self.assertIn("birthday", html)
+
+		# a site with Frappe CRM only: the ERPNext tables are left out, not shown as empty
+		html = digests.render(
+			_digest(tool="crm_pipeline", arguments="{}"),
+			{"as_of": "2026-10-29", "crm_deals": {"by_status": [{"status": "Negotiation", "count": 2}]}},
+		)
+		self.assertIn("Negotiation", html)
+		self.assertNotIn("Open opportunities by stage", html)
+		self.assertNotIn("CRM leads not contacted", html)
+
 	def test_send_runs_as_user_and_mails(self):
 		digest = _digest().insert()
 		seen = {}

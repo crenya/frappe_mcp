@@ -146,9 +146,11 @@ Playbooks give the same procedure to everyone: run one as a prompt (Claude Code 
 | `receivables_summary` | AR aging by customer and currency (not due, 1-30, 31-60, 61-90, over 90 days) with totals. ERPNext only |
 | `overdue_purchase_orders` | Submitted POs not fully received past their Required By date, with days late per supplier. ERPNext only |
 | `customer_360` | One customer: profile, receivables, 12-month sales vs the year before, orders, quotations, opportunities, last payment. ERPNext only |
-| `crm_pipeline` | Open opportunities by stage, past expected closing and idle ones; open leads by source and not yet contacted. ERPNext only |
+| `crm_pipeline` | Open opportunities by stage, past expected closing and idle ones; open leads by source and not yet contacted. ERPNext Opportunity / Lead, and the Frappe CRM app's CRM Deal / CRM Lead (with SLA failures) when installed |
 | `compare_supplier_quotations` | Supplier quotations per item for an RFQ, Material Request or item: rates, lead times, cheapest first. ERPNext only |
 | `three_way_match` | A Purchase Invoice line by line against its Purchase Order and Purchase Receipt. ERPNext only |
+| `hr_overview` | Headcount by department, who is on leave today and soon, leave applications and expense claims waiting for approval, today's attendance and employees not marked, upcoming birthdays, work anniversaries, confirmations, contract ends and relievings (leave, attendance and expense claims need HRMS) |
+| `stock_reorder` | What to reorder per item and warehouse: below the Item's reorder level (suggested qty as ERPNext's auto re-order), negative projected stock, or under `cover_days` of average usage; days of cover, lead time, material request type, estimated value |
 | `support_queue` | Open helpdesk tickets (Frappe Helpdesk HD Ticket, else ERPNext Issue): SLA breached / at risk, unassigned, awaiting first response |
 | `list_attachments` / `read_attachment` | Files attached to a document; reads PDF text (scanned PDFs as page images), images, XLSX, CSV and text |
 | `list_playbooks` / `get_playbook` | The department playbooks below, for clients that only support tools |
@@ -170,6 +172,9 @@ Every tool only reads except `create_document`, `update_document`, `submit_docum
 | `supplier_quote_comparison` | Procurement | Compare quotations for an RFQ or Material Request and recommend a supplier per item |
 | `crm_follow_up` | CRM | Pipeline review: overdue and idle opportunities, uncontacted leads, draft follow-ups |
 | `helpdesk_triage` | Support | SLA breaches and risks, unassigned tickets, draft first responses |
+| `hr_daily_brief` | HR | Who is out, approvals waiting, attendance gaps, confirmations and contract ends coming up, draft wishes |
+| `stock_reorder` | Stock | Urgent reorder lines grouped by request type and warehouse; draft Material Requests after confirmation |
+| `crm_deal_review` | CRM | Frappe CRM: failed SLAs, overdue and stale deals, uncontacted leads, draft follow-ups |
 
 Edit the instructions to add your rules (approval limits, tone, who signs, escalation contacts); `{{ argument }}` placeholders are filled from the prompt arguments. **Roles** limits who sees a playbook, and **Required DocType** hides it from users who cannot read that DocType (or when the app is not installed). Playbooks only guide the assistant: every tool call still runs with the user's own permissions and the MCP Settings guards.
 
@@ -179,7 +184,7 @@ Edit the instructions to add your rules (approval limits, tone, who signs, escal
 
 ## Digests (scheduled summaries)
 
-An **MCP Digest** emails a summary on a schedule without any AI model: pick the summary (`receivables_summary`, `overdue_purchase_orders`, `crm_pipeline`, `support_queue`), its arguments as JSON, **Run As** (the summary uses that user's permissions and MCP access rules), Daily / Weekly (day) / Monthly (1st), recipients, and optionally a **Follow-up Playbook** the email names as the next step. The daily scheduler sends the digests that are due; **Send Now** sends one immediately. Every run is written to MCP Request Log (method `digest`) and to the digest's **Last Status**. Only System Managers can create digests. Outgoing email must be set up on the site.
+An **MCP Digest** emails a summary on a schedule without any AI model: pick the summary (`receivables_summary`, `overdue_purchase_orders`, `crm_pipeline`, `support_queue`, `hr_overview`, `stock_reorder`), its arguments as JSON, **Run As** (the summary uses that user's permissions and MCP access rules), Daily / Weekly (day) / Monthly (1st), recipients, and optionally a **Follow-up Playbook** the email names as the next step. The daily scheduler sends the digests that are due; **Send Now** sends one immediately. Every run is written to MCP Request Log (method `digest`) and to the digest's **Last Status**. Only System Managers can create digests. Outgoing email must be set up on the site.
 
 ## Scheduled agents
 

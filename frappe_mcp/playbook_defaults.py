@@ -216,4 +216,87 @@ Inputs: team = {{ team }}; agent = {{ assigned_to }}.
 - (Edit in MCP Playbook: SLA targets per priority, escalation path, reply signature, topics that go to which team.)
 """,
 	},
+	{
+		"playbook_name": "hr_daily_brief",
+		"title": "HR Daily Brief",
+		"department": "HR",
+		"required_doctype": "Employee",
+		"description": "Who is out, what waits for approval, attendance gaps and upcoming confirmations, contract ends and birthdays.",
+		"arguments": [
+			{"argument_name": "company", "description": "Company (optional)"},
+			{"argument_name": "department", "description": "Department, with sub-departments (optional)"},
+			{"argument_name": "days", "description": "Days to look ahead, default 14"},
+		],
+		"instructions": """# HR daily brief
+
+Inputs: company = {{ company }}; department = {{ department }}; look ahead {{ days }} days (14 when not specified).
+
+1. `hr_overview` with the inputs that are specified.
+2. Today: headcount, who is on leave, attendance by status, and active employees with no attendance marked (they may be on a holiday or need a reminder).
+3. Waiting for a decision, oldest first: leave applications (flag any starting within 3 days, and days where a department would have more than one person out) and expense claims, each with its approver.
+4. Coming up: confirmations, contract ends and relievings need an HR action; say what (review, renewal, exit checklist). List birthdays and work anniversaries and draft a one-line wish for each.
+5. Do not approve, reject or change anything. Offer reminders to approvers as drafts in your answer.
+
+## Company rules
+- (Edit in MCP Playbook: attendance cut-off time, who approves what, how far ahead to start contract renewals.)
+""",
+	},
+	{
+		"playbook_name": "stock_reorder",
+		"title": "Stock Reorder",
+		"department": "Stock",
+		"required_doctype": "Bin",
+		"description": "Find what to reorder per warehouse and prepare draft Material Requests for approval.",
+		"arguments": [
+			{"argument_name": "warehouse", "description": "Warehouse, with child warehouses (optional)"},
+			{"argument_name": "item_group", "description": "Item group (optional)"},
+			{
+				"argument_name": "cover_days",
+				"description": "Also flag items with fewer days of stock than this (optional)",
+			},
+		],
+		"instructions": """# Stock reorder
+
+Inputs: warehouse = {{ warehouse }}; item group = {{ item_group }}; cover days = {{ cover_days }}.
+
+1. `stock_reorder` with the inputs that are specified.
+2. Most urgent first: negative projected stock, then lines that run out within the item's lead time, then the rest below reorder level or cover. One table: item, warehouse, actual, projected, days of cover, suggested qty, estimated value, reason.
+3. Group the lines by material request type (Purchase, Transfer, Manufacture) and warehouse, with the total estimated value of each group.
+4. For Purchase lines, note the default supplier when you can read it (`get_document` on the Item, item_defaults); for Transfer lines, check if another warehouse has stock to spare (`search_documents` on Bin for that item).
+5. Do not create anything yet. Offer one draft Material Request per group (schedule date = today + lead time), and create each only after I confirm. Never submit them.
+
+## Company rules
+- (Edit in MCP Playbook: minimum order values, warehouses that are replenished by transfer, approval limits.)
+""",
+	},
+	{
+		"playbook_name": "crm_deal_review",
+		"title": "CRM Deal Review",
+		"department": "CRM",
+		"required_doctype": "CRM Deal",
+		"description": "Frappe CRM: review open deals and leads, SLA failures and stuck deals, with drafted follow-ups.",
+		"arguments": [
+			{
+				"argument_name": "owner",
+				"description": "Only this owner's deals and leads, user ID (optional)",
+			},
+			{
+				"argument_name": "stale_days",
+				"description": "Idle days before a deal counts as stale, default 14",
+			},
+		],
+		"instructions": """# CRM deal review (Frappe CRM)
+
+Inputs: owner = {{ owner }}; stale after = {{ stale_days }} days.
+
+1. `crm_pipeline` with the inputs that are specified; use its crm_deals and crm_leads parts.
+2. Pipeline: open deals by status with amount and weighted amount.
+3. Needs action, most valuable first: deals and leads with a failed SLA, deals past their expected closure date (update the date or mark lost?), stale deals, and leads not contacted yet (oldest first).
+4. For the top 10, read the latest context (`get_document`; notes, tasks and Communication for that record if you can read them) and draft a short follow-up email or call note each.
+5. Do not change any record. Offer status, owner or date changes one by one and wait for my confirmation each time.
+
+## Company rules
+- (Edit in MCP Playbook: response targets, when a deal is lost, lead assignment rules.)
+""",
+	},
 ]

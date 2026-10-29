@@ -18,4 +18,3 @@ jobs:
       app: frappe_mcp
       frappe_versions: '["version-15"]'
       draft_frappe_versions: '["version-15"]'
-    secrets: inherit

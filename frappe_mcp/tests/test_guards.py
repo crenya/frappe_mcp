@@ -74,8 +74,8 @@ class TestGuards(FrappeTestCase):
 				validate_filters("ToDo", bad)
 
 	def test_parse_order_by(self):
-		self.assertEqual(parse_order_by("ToDo", "modified desc"), "`modified` desc")
-		self.assertEqual(parse_order_by("ToDo", "status"), "`status` asc")
+		self.assertEqual(parse_order_by("ToDo", "modified desc"), "modified desc")
+		self.assertEqual(parse_order_by("ToDo", "status"), "status asc")
 		self.assertIsNone(parse_order_by("ToDo", None))
 		for bad in ["modified desc; drop", "sleep(5)", "modified sideways", "x desc"]:
 			with self.assertRaises(ToolError, msg=bad):
@@ -181,3 +181,21 @@ class TestGuards(FrappeTestCase):
 			self.assertFalse(is_blocked("RQ Job"))
 			with self.assertRaisesRegex(ToolError, "DocType RQ Job is not available to the assistant"):
 				check_doctype("RQ Job")
+
+
+class TestSqlFunction(FrappeTestCase):
+	def test_form_follows_frappe_version(self):
+		from frappe_mcp.utils import sql_function
+
+		with patch.object(frappe, "__version__", "15.125.0"):
+			self.assertEqual(sql_function("SUM", "actual_qty", "qty"), "sum(actual_qty) as qty")
+		with patch.object(frappe, "__version__", "16.54.0"):
+			self.assertEqual(sql_function("sum", "actual_qty", "qty"), {"SUM": "actual_qty", "as": "qty"})
+
+	def test_runs_on_this_frappe(self):
+		from frappe_mcp.utils import sql_function
+
+		frappe.set_user("Administrator")
+		rows = frappe.get_list("ToDo", fields=[sql_function("count", "name", "n")])
+		self.assertEqual(rows[0].n, frappe.db.count("ToDo"))
+		self.assertEqual(parse_order_by("ToDo", "modified desc"), "modified desc")

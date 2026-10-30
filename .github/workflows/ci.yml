@@ -16,5 +16,5 @@ jobs:
     uses: crenya/crenya_ci/.github/workflows/frappe-app.yml@v1
     with:
       app: frappe_mcp
-      frappe_versions: '["version-15"]'
-      draft_frappe_versions: '["version-15"]'
+      frappe_versions: '["version-15", "version-16"]'
+      draft_frappe_versions: '["version-15", "version-16"]'

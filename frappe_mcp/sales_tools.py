@@ -17,7 +17,7 @@ from frappe_mcp.business_tools import (
 	section,
 )
 from frappe_mcp.guards import ToolError, add_reference_filters, check_doctype, clamp_limit
-from frappe_mcp.utils import jsonable, schema
+from frappe_mcp.utils import jsonable, schema, sql_function
 from frappe_mcp.write_tools import READ_ANNOTATIONS
 
 OPEN_OPPORTUNITY = ["Open", "Replied", "Quotation"]
@@ -72,7 +72,10 @@ def _sales_totals(customer, as_of):
 		rows = frappe.get_list(
 			"Sales Invoice",
 			filters=add_reference_filters(meta, filters),
-			fields=["sum(`base_grand_total`) as total", "count(`name`) as invoices"],
+			fields=[
+				sql_function("sum", "base_grand_total", "total"),
+				sql_function("count", "name", "invoices"),
+			],
 		)
 		row = rows[0] if rows else {}
 		return {"total": flt(row.get("total")), "invoices": int(row.get("invoices") or 0)}

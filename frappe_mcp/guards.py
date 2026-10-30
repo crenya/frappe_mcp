@@ -311,7 +311,7 @@ def parse_order_by(doctype, order_by, extra_allowed=None, only=None):
 	if not (extra_allowed and fieldname in extra_allowed):
 		meta = frappe.get_meta(doctype)
 		get_fieldtype(meta, fieldname, readable_permlevels(meta))
-	return f"`{fieldname}` {direction}"
+	return f"{fieldname} {direction}"  # v16 rejects `field` in ORDER BY; ORDER_BY_RE allows only \w names
 
 
 def max_rows() -> int:

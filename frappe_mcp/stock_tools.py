@@ -17,7 +17,7 @@ from frappe_mcp.guards import (
 	clamp_limit,
 	readable_permlevels,
 )
-from frappe_mcp.utils import jsonable, schema
+from frappe_mcp.utils import jsonable, schema, sql_function
 from frappe_mcp.write_tools import READ_ANNOTATIONS
 
 
@@ -93,7 +93,7 @@ def _outflows(company, warehouses, as_of, lookback_days):
 	rows = frappe.get_list(
 		"Stock Ledger Entry",
 		filters=add_reference_filters(meta, filters),
-		fields=["item_code", "warehouse", "sum(actual_qty) as qty"],
+		fields=["item_code", "warehouse", sql_function("sum", "actual_qty", "qty")],
 		group_by="item_code, warehouse",
 		limit_page_length=MAX_SCANNED,
 	)

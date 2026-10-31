@@ -47,7 +47,7 @@ from frappe_mcp.playbooks import PLAYBOOK_TOOLS
 from frappe_mcp.sales_tools import SALES_TOOLS
 from frappe_mcp.stock_tools import STOCK_TOOLS
 from frappe_mcp.support_tools import SUPPORT_TOOLS
-from frappe_mcp.utils import jsonable, schema
+from frappe_mcp.utils import jsonable, schema, sql_function
 from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
 
 MAX_LISTED = 300
@@ -222,7 +222,7 @@ def count_documents(*, doctype, filters=None):
 	doctype = meta.name
 	_not_single(meta)
 	filters = add_reference_filters(meta, validate_filters(doctype, filters))
-	rows = frappe.get_list(doctype, filters=filters, fields=["count(`name`) as count"])
+	rows = frappe.get_list(doctype, filters=filters, fields=[sql_function("count", "name", "count")])
 	return {"doctype": doctype, "count": int(rows[0].count if rows else 0)}
 
 
@@ -238,7 +238,7 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 	fields, aliases = [], []
 	if group_by is not None:
 		get_fieldtype(meta, group_by, permlevels)
-		fields.append(f"`{group_by}`")
+		fields.append(group_by)
 
 	for metric in metrics:
 		if not isinstance(metric, dict) or set(metric) - {"function", "field"}:
@@ -259,7 +259,7 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 		if alias in aliases:
 			continue
 		aliases.append(alias)
-		fields.append(f"{fn}(`{field}`) as {alias}")
+		fields.append(sql_function(fn, field, alias))
 
 	filters = add_reference_filters(meta, validate_filters(doctype, filters))
 	allowed_order = set(aliases) | ({group_by} if group_by is not None else set())
@@ -270,8 +270,8 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 		doctype,
 		filters=filters,
 		fields=fields,
-		group_by=f"`{group_by}`" if group_by is not None else None,
-		order_by=order_by or (f"`{aliases[0]}` desc" if group_by is not None else None),
+		group_by=group_by,
+		order_by=order_by or (f"{aliases[0]} desc" if group_by is not None else None),
 		limit_page_length=limit,
 	)
 	return jsonable({"doctype": doctype, "group_by": group_by, "rows": rows, "limit": limit})

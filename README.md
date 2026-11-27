@@ -156,6 +156,7 @@ Playbooks give the same procedure to everyone: run one as a prompt (Claude Code 
 | `stock_reorder` | What to reorder per item and warehouse: below the Item's reorder level (suggested qty as ERPNext's auto re-order), negative projected stock, or under `cover_days` of average usage; days of cover, lead time, material request type, estimated value |
 | `support_queue` | Open helpdesk tickets (Frappe Helpdesk HD Ticket, else ERPNext Issue): SLA breached / at risk, unassigned, awaiting first response |
 | `list_attachments` / `read_attachment` | Files attached to a document; reads PDF text (scanned PDFs as page images), images, XLSX, CSV and text |
+| `attach_file` / `create_upload_link` | Attach a file to a document (a write): from base64, or through a one-time upload link |
 | `list_playbooks` / `get_playbook` | The department playbooks below, for clients that only support tools |
 | `get_agent_task` / `save_agent_report` | For agents that run in your AI client: fetch the scheduled task, then store and email the report |
 
@@ -184,6 +185,16 @@ Edit the instructions to add your rules (approval limits, tone, who signs, escal
 ## Attachments
 
 `read_attachment` reads a file attached to a document the user can read (or a file the user uploaded): PDF text per page, and for scanned PDFs the page scans as images the model reads; images (scaled to at most 2000 px); XLSX sheets (first 500 rows); CSV and text. Files up to 15 MB; files linked from other sites are not fetched. Images are returned as MCP image content, so the client's model must accept images (Claude does).
+
+### Attaching files
+
+Attaching is a write. It needs **Allow Write** in MCP Settings and write permission on the document, and it is refused for write-blocked DocTypes. Each attachment is logged in MCP Request Log and noted on the document's timeline. A model cannot type a file's bytes, so a file reaches the site in one of three ways:
+
+- **`create_upload_link`** returns a one-time link, valid for 15 minutes, and a `curl` command. A client with a code sandbox (claude.ai with code execution, Claude Code, Codex) runs the command where the file is. The upload runs as the user who asked for the link, and every check runs again at upload time. The sandbox must be able to reach the site; if it cannot, attach the file in the ERPNext form.
+- **`attach_file`** takes the file as base64, up to 15 MB, for clients that hold the bytes.
+- **The Frappe MCP desktop app** attaches files added to its chat, or files in folders the user allowed, after the user approves. The app sends the bytes itself.
+
+Files are private by default. The site's allowed file types and maximum file size apply.
 
 ## Digests (scheduled summaries)
 

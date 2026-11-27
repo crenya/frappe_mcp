@@ -1,23 +1,33 @@
 """Read files attached to documents: PDF text (or the scans of an image-only PDF), images,
 spreadsheets and text files, so the assistant can turn a supplier invoice or a customer PO into a
-draft document.
+draft document. And attach files to documents.
 
 A file is readable when it is attached to a document the user may read (and whose DocType is not
 blocked), or when the user uploaded it. Images are returned as MCP image content; everything else
 as text.
+
+Attaching is a write: writes must be on in MCP Settings, the user needs write permission on the
+document, and its DocType must not be write-blocked. The assistant cannot type a file's bytes, so a
+file reaches the server in one of two ways: `attach_file` takes base64 from a client that holds the
+bytes (a desktop app, a code sandbox), and `create_upload_link` returns a one-time link the client
+posts the file to (`upload` below), for larger files.
 """
 
 import base64
+import binascii
 import csv
 import io
 import os
+import secrets
 
 import frappe
 from frappe import _
 
-from frappe_mcp.guards import ToolError, check_doctype
+from frappe_mcp import audit
+from frappe_mcp.guards import ToolError, check_doctype, check_write_access
+from frappe_mcp.settings import get_settings
 from frappe_mcp.utils import jsonable, schema
-from frappe_mcp.write_tools import READ_ANNOTATIONS
+from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_ANNOTATIONS, _check_doctype, _load, _run
 
 MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_TEXT_CHARS = 100_000
@@ -35,6 +45,9 @@ IMAGE_TYPES = {
 TEXT_TYPES = {".txt", ".csv", ".tsv", ".json", ".xml", ".md", ".html", ".htm", ".eml"}
 # below this many characters a PDF is treated as scanned (no text layer)
 MIN_PDF_TEXT = 20
+MAX_FILE_NAME = 140
+UPLOAD_TTL = 15 * 60
+UPLOAD_KEY = "frappe_mcp:upload:"
 
 
 def _check_document(doctype, name):
@@ -229,6 +242,177 @@ def read_attachment(*, file, pages=None, sheet=None):
 	return result
 
 
+# ---------------------------------------------------------------- attaching
+
+
+def _attach_target(doctype, name):
+	"""The document to attach to, after the write checks (blocklist, write permission)."""
+	meta = _check_doctype(doctype, "write")
+	return _load(meta, name, "write")
+
+
+def _file_name(file_name):
+	if not isinstance(file_name, str):
+		raise ToolError(_("file_name must be a string like 'invoice-1042.pdf'"))
+	clean = os.path.basename(file_name.replace("\\", "/")).strip()
+	if not clean or clean.startswith(".") or len(clean) > MAX_FILE_NAME:
+		raise ToolError(_("file_name must be a plain file name like 'invoice-1042.pdf'"))
+	return clean
+
+
+def _save_file(doc, file_name, content, is_private):
+	if not content:
+		raise ToolError(_("The file is empty"))
+	if len(content) > MAX_FILE_BYTES:
+		raise ToolError(_("File is larger than {0} MB").format(MAX_FILE_BYTES // (1024 * 1024)))
+	# File checks the site's allowed extensions and max file size on insert
+	file = frappe.get_doc(
+		{
+			"doctype": "File",
+			"file_name": file_name,
+			"attached_to_doctype": doc.doctype,
+			"attached_to_name": doc.name,
+			"is_private": 1 if is_private else 0,
+			"content": content,
+		}
+	)
+	try:
+		file.insert()
+	except frappe.ValidationError:
+		raise
+	except Exception as e:
+		# Frappe opens PDFs to check them; a damaged one fails inside pypdf
+		if type(e).__module__.startswith("pypdf"):
+			raise ToolError(_("{0} is not a readable PDF").format(file_name)) from None
+		raise
+	return file
+
+
+def _attach(tool, doctype, name, file_name, is_private, content):
+	"""Attach `content` under the write rules, with audit log and timeline comment."""
+
+	def work():
+		doc = _attach_target(doctype, name)
+		file = _save_file(doc, clean_name, content, is_private)
+		result = jsonable(
+			{
+				"file": file.name,
+				"file_name": file.file_name,
+				"file_size": file.file_size,
+				"is_private": file.is_private,
+				"doctype": doc.doctype,
+				"name": doc.name,
+			}
+		)
+		return doc, _("Attached {0}").format(file.file_name), result
+
+	clean_name = _file_name(file_name)
+	logged = {"doctype": doctype, "name": name, "file_name": clean_name, "bytes": len(content or b"")}
+	return _run(
+		tool,
+		{"doctype": doctype, "name": name},
+		work,
+		logged_args=logged,
+		summarize=lambda r: (r["doctype"], r["name"], {"file": r["file"], "file_name": r["file_name"]}),
+	)
+
+
+def _decode(content_base64):
+	if not isinstance(content_base64, str) or not content_base64.strip():
+		raise ToolError(_("content_base64 must be the file's bytes, base64-encoded"))
+	data = content_base64.strip()
+	if data.startswith("data:") and "," in data:
+		data = data.split(",", 1)[1]  # a data: URL
+	if len(data) > MAX_FILE_BYTES * 4 // 3 + 4:
+		raise ToolError(_("File is larger than {0} MB").format(MAX_FILE_BYTES // (1024 * 1024)))
+	try:
+		return base64.b64decode("".join(data.split()), validate=True)
+	except (binascii.Error, ValueError):
+		raise ToolError(_("content_base64 is not valid base64")) from None
+
+
+def attach_file(*, doctype, name, file_name, content_base64, is_private=True):
+	content = _decode(content_base64)
+	return _attach("attach_file", doctype, name, file_name, is_private, content)
+
+
+def create_upload_link(*, doctype, name, file_name, is_private=True):
+	# check now, so the assistant hears a refusal before it uploads anything; upload() checks again
+	check_write_access()
+	doc = _attach_target(doctype, name)
+	clean_name = _file_name(file_name)
+	token = secrets.token_urlsafe(32)
+	frappe.cache.set_value(
+		UPLOAD_KEY + token,
+		{
+			"user": frappe.session.user,
+			"doctype": doc.doctype,
+			"name": doc.name,
+			"file_name": clean_name,
+			"is_private": bool(is_private),
+		},
+		expires_in_sec=UPLOAD_TTL,
+	)
+	url = frappe.utils.get_url(f"/api/method/frappe_mcp.attachments.upload?token={token}")
+	return {
+		"upload_url": url,
+		"expires_in_seconds": UPLOAD_TTL,
+		"single_use": True,
+		"command": f"curl -sS -X POST -H 'Content-Type: application/octet-stream' --data-binary @'<path to {clean_name}>' '{url}'",
+		"next": _(
+			"Run the command where the file is (your code sandbox or this computer). The answer "
+			"names the new File; list_attachments shows it. If the site cannot be reached from "
+			"there, tell the user to attach the file in the ERPNext form instead."
+		),
+	}
+
+
+# The link's token is the credential (single use, 15 minutes, made by an authorised user's
+# create_upload_link call); the upload then runs as that user, under every write check again.
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+@frappe.whitelist(allow_guest=True, methods=["POST", "PUT"])
+def upload(token=None):
+	key = UPLOAD_KEY + (token if isinstance(token, str) else "")
+	ticket = frappe.cache.get_value(key) if token else None
+	# delete before use, so a link works once even when two uploads race
+	if not ticket or not frappe.cache.delete(frappe.cache.make_key(key)):
+		frappe.throw(_("This upload link is invalid, used or expired"), frappe.PermissionError)
+
+	request = frappe.request
+	sent = request.files.get("file") if request.files else None
+	content = sent.read() if sent else request.get_data(cache=False)
+
+	from frappe_mcp.api import _check_access, _Denied
+
+	previous = frappe.session.user
+	frappe.set_user(ticket["user"])
+	try:
+		try:
+			_check_access(get_settings(), ticket["user"])
+		except _Denied as e:
+			frappe.throw(e.message, frappe.PermissionError)
+		try:
+			return _attach(
+				"upload_link",
+				ticket["doctype"],
+				ticket["name"],
+				ticket["file_name"],
+				ticket["is_private"],
+				content,
+			)
+		except ToolError as e:
+			frappe.throw(str(e), frappe.ValidationError)
+	finally:
+		frappe.set_user(previous)
+
+
+_ATTACH_INPUT = {
+	"doctype": {"type": "string", "description": "Exact DocType name, e.g. 'Purchase Invoice'"},
+	"name": {"type": "string", "description": "Exact document name (ID)"},
+	"file_name": {"type": "string", "description": "File name with extension, e.g. 'INV-1042.pdf'"},
+	"is_private": {"type": "boolean", "description": "Private file (default true)"},
+}
+
 ATTACHMENT_TOOLS = {
 	"list_attachments": {
 		"func": list_attachments,
@@ -260,5 +444,34 @@ ATTACHMENT_TOOLS = {
 			},
 			["file"],
 		),
+	},
+	"attach_file": {
+		"func": attach_file,
+		"annotations": WRITE_ANNOTATIONS,
+		"title": "Attach File",
+		"description": (
+			"Attach a file to a document, sent as base64 (up to 15 MB). Only when you hold the file's "
+			"bytes (for example in a code sandbox, or a client app that passes them); never type or "
+			"guess base64. For a file you can only see, or a large one, use create_upload_link."
+		),
+		"inputSchema": schema(
+			{
+				**_ATTACH_INPUT,
+				"content_base64": {"type": "string", "description": "The file's bytes, base64-encoded"},
+			},
+			["doctype", "name", "file_name", "content_base64"],
+		),
+	},
+	"create_upload_link": {
+		"func": create_upload_link,
+		"annotations": WRITE_ANNOTATIONS,
+		"title": "Create Upload Link",
+		"description": (
+			"Get a one-time link (15 minutes) that attaches one file to a document, e.g. a supplier's "
+			"bill PDF to its Purchase Invoice. Run the returned curl command where the file is (a "
+			"code sandbox with the user's uploaded file, or the user's computer); the upload runs "
+			"with the user's own write permission. One link per file."
+		),
+		"inputSchema": schema(_ATTACH_INPUT, ["doctype", "name", "file_name"]),
 	},
 }

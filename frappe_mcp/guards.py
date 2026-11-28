@@ -251,6 +251,30 @@ def _validate_value(op, value):
 	raise ToolError(_("Invalid filter value: {0}").format(repr(value)))
 
 
+def _normalise_filter_list(filters):
+	"""Accept the shapes models often send besides [[field, op, value], ...]: one filter not wrapped
+	in a list, [field, value] (meaning "="), and {field: value} objects inside the list."""
+	if (
+		len(filters) in (2, 3)
+		and isinstance(filters[0], str)
+		and all(not isinstance(f, list | tuple | dict) for f in filters)
+	):
+		filters = [filters]
+	out = []
+	for item in filters:
+		if isinstance(item, dict):
+			for fieldname, value in item.items():
+				if isinstance(value, list | tuple) and len(value) == 2:
+					out.append([fieldname, value[0], value[1]])
+				else:
+					out.append([fieldname, "=", value])
+		elif isinstance(item, list | tuple) and len(item) == 2 and isinstance(item[0], str):
+			out.append([item[0], "=", item[1]])
+		else:
+			out.append(item)
+	return out
+
+
 def validate_filters(doctype, filters):
 	"""Validate filters given as a dict or as a list of [field, op, value] / [doctype, field, op, value]."""
 	if filters is None or filters == {} or filters == []:
@@ -273,6 +297,7 @@ def validate_filters(doctype, filters):
 		return out
 
 	if isinstance(filters, list | tuple):
+		filters = _normalise_filter_list(filters)
 		out = []
 		for item in filters:
 			if not isinstance(item, list | tuple) or len(item) not in (3, 4):

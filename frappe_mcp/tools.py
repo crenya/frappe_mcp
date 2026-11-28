@@ -11,7 +11,7 @@ import frappe
 from frappe import _
 from frappe.permissions import get_doctypes_with_read
 
-from frappe_mcp import safety
+from frappe_mcp import report_defaults, safety
 from frappe_mcp.actions import ACTION_TOOLS
 from frappe_mcp.agent_tasks import AGENT_TASK_TOOLS
 from frappe_mcp.attachments import ATTACHMENT_TOOLS
@@ -352,19 +352,30 @@ def run_report(*, report_name, filters=None, limit=None):
 	if error := _report_allowed(report):
 		raise ToolError(error)
 
-	report_filters = _check_report_filters(filters)
+	report_filters = report_defaults.fill(report_name, _check_report_filters(filters))
 	limit = clamp_limit(limit)
 
 	# a Custom Report's saved filters replace the given ones unless are_default_filters is False
-	result = (
-		run(
-			report_name,
-			filters=json.dumps(report_filters),
-			ignore_prepared_report=True,
-			are_default_filters=filters is None,
+	try:
+		result = (
+			run(
+				report_name,
+				filters=json.dumps(report_filters),
+				ignore_prepared_report=True,
+				are_default_filters=filters is None,
+			)
+			or {}
 		)
-		or {}
-	)
+	except (KeyError, TypeError, AttributeError):
+		# a report's code reading a filter its form normally fills in; say so instead of "Internal error"
+		frappe.log_error(title=f"frappe_mcp run_report {report_name}")
+		raise ToolError(
+			_(
+				"{0} failed with the filters given ({1}): it needs a filter its form normally fills in. "
+				"Pass company and the period (from_date/to_date, or period_start_date/period_end_date), "
+				"and any other filter the report shows in ERPNext."
+			).format(report_name, ", ".join(sorted(report_filters)) or _("none"))
+		) from None
 	columns = [get_column_as_dict(c) for c in result.get("columns") or []]
 	column_names = [c.get("fieldname") for c in columns]
 	data = result.get("result") or []

@@ -60,6 +60,17 @@ class TestGuards(FrappeTestCase):
 			validate_filters("ToDo", [["status", "=", "Open"], ["ToDo", "priority", "!=", "Low"]]),
 			[["status", "=", "Open"], ["ToDo", "priority", "!=", "Low"]],
 		)
+		# shapes models often send: one unwrapped filter, [field, value], {field: value} in a list
+		self.assertEqual(validate_filters("ToDo", ["status", "=", "Open"]), [["status", "=", "Open"]])
+		self.assertEqual(validate_filters("ToDo", ["status", "Open"]), [["status", "=", "Open"]])
+		self.assertEqual(
+			validate_filters("ToDo", [{"status": "Open"}, ["priority", "!=", "Low"]]),
+			[["status", "=", "Open"], ["priority", "!=", "Low"]],
+		)
+		self.assertEqual(
+			validate_filters("ToDo", [{"description": ["like", "%mark%"]}]),
+			[["description", "like", "%mark%"]],
+		)
 		bad_filters = [
 			{"status; drop table": "x"},
 			[["status", "regexp", ".*"]],

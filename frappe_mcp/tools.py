@@ -46,6 +46,7 @@ from frappe_mcp.people_tools import PEOPLE_TOOLS
 from frappe_mcp.playbooks import PLAYBOOK_TOOLS
 from frappe_mcp.sales_tools import SALES_TOOLS
 from frappe_mcp.search_tools import SEARCH_TOOLS
+from frappe_mcp.site_tools import SITE_TOOLS
 from frappe_mcp.stock_tools import STOCK_TOOLS
 from frappe_mcp.support_tools import SUPPORT_TOOLS
 from frappe_mcp.utils import jsonable, schema, sql_function
@@ -527,6 +528,7 @@ TOOLS.update(HR_TOOLS)
 TOOLS.update(DAY_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
+TOOLS.update(SITE_TOOLS)
 TOOLS.update(STOCK_TOOLS)
 TOOLS.update(ATTACHMENT_TOOLS)
 TOOLS.update(PLAYBOOK_TOOLS)

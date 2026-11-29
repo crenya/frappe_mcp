@@ -54,9 +54,9 @@
   {
    "fieldname": "allow_loopback_redirects",
    "fieldtype": "Check",
-   "label": "Allow Desktop Clients (Loopback Redirects)",
+   "label": "Allow Desktop and Phone Apps (Native Redirects)",
    "default": "1",
-   "description": "Also accept http://127.0.0.1, http://localhost and http://[::1] callbacks on any port, used by desktop MCP clients such as Claude Code, Cursor and VS Code (RFC 8252)."
+   "description": "Also accept http://127.0.0.1, http://localhost and http://[::1] callbacks on any port, used by desktop MCP clients such as Claude Code, Cursor and VS Code, and the Crenya MCP phone app's crenyamcp://callback (RFC 8252)."
   },
   {
    "fieldname": "seeded_blocked_defaults",

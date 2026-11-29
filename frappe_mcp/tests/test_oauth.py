@@ -267,6 +267,14 @@ class TestDynamicClientRegistration(FrappeTestCase):
 		client = frappe.get_doc("OAuth Client", _json(res)["client_id"])
 		self.assertEqual(client.default_redirect_uri, uris[0])
 
+	def test_phone_app_scheme_allowed_exactly(self):
+		res = _register({"client_name": "Crenya MCP", "redirect_uris": ["crenyamcp://callback"]})
+		self.assertEqual(res.status_code, 201)
+		self._use_ip(_random_ip())
+		for uri in ("crenyamcp://callback/evil", "crenyamcpx://callback", "crenyamcp://evil"):
+			res = _register({"redirect_uris": [uri]})
+			self.assertEqual(res.status_code, 400, uri)
+
 	def test_loopback_lookalikes_rejected(self):
 		for uri in (
 			"https://127.0.0.1:53682/callback",  # RFC 8252 loopback is plain http

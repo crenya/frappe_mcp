@@ -23,7 +23,11 @@ def declared_tools():
 		"demo_echo": {
 			"func": _echo,
 			"description": "Echo text back.",
-			"inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+			"inputSchema": {
+				"type": "object",
+				"properties": {"text": {"type": "string"}},
+				"required": ["text"],
+			},
 			"annotations": {"readOnlyHint": True},
 		},
 		# no annotations: must be treated as a change

@@ -16,7 +16,7 @@ AGEING_REPORTS = {
 	"Accounts Payable",
 	"Accounts Payable Summary",
 }
-DATE_RANGE_REPORTS = {"General Ledger", "Trial Balance"}
+DATE_RANGE_REPORTS = {"General Ledger", "Trial Balance", "Gross Profit"}
 
 
 def _company(filters):
@@ -67,7 +67,7 @@ def fill(report_name, filters):
 			out.setdefault("period_end_date", str(getdate(fy[2])))
 		return out
 
-	# General Ledger, Trial Balance: this financial year to date
+	# General Ledger, Trial Balance, Gross Profit: this financial year to date
 	if fy:
 		if report_name == "Trial Balance":
 			out.setdefault("fiscal_year", fy[0])
@@ -75,4 +75,6 @@ def fill(report_name, filters):
 	out.setdefault("to_date", today())
 	if report_name == "General Ledger":
 		out.setdefault("group_by", "Group by Voucher (Consolidated)")
+	if report_name == "Gross Profit":
+		out.setdefault("group_by", "Invoice")
 	return out

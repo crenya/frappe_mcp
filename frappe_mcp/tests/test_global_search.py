@@ -7,6 +7,9 @@ from frappe_mcp.tools import call_tool
 
 OTHER_USER = "mcp_search_other@example.com"
 WORDS = "zorbleflax quintessa"
+# the global search index is not rolled back between runs: a word of its own per run keeps old rows out
+RUN = frappe.generate_hash(length=8).lower()
+WORD = f"zorbleflax{RUN}"
 
 
 class TestGlobalSearch(FrappeTestCase):
@@ -28,12 +31,12 @@ class TestGlobalSearch(FrappeTestCase):
 		frappe.set_user("Administrator")
 		self.addCleanup(frappe.set_user, "Administrator")
 		self.todo = frappe.get_doc(
-			{"doctype": "ToDo", "description": f"Call {WORDS} about the bill"}
+			{"doctype": "ToDo", "description": f"Call {WORD} {WORDS} about the bill"}
 		).insert()
 		sync_global_search()
 
 	def test_finds_a_record_by_words_in_it(self):
-		result = call_tool("global_search", {"text": "zorbleflax"})
+		result = call_tool("global_search", {"text": WORD})
 		names = [(r["doctype"], r["name"]) for r in result["results"]]
 		self.assertIn(("ToDo", self.todo.name), names)
 		hit = next(r for r in result["results"] if r["name"] == self.todo.name)
@@ -41,7 +44,7 @@ class TestGlobalSearch(FrappeTestCase):
 
 	def test_records_the_user_may_not_read_are_left_out(self):
 		frappe.set_user(OTHER_USER)  # not the ToDo's owner: the index has it, the user may not read it
-		result = call_tool("global_search", {"text": "zorbleflax"})
+		result = call_tool("global_search", {"text": WORD})
 		self.assertNotIn(self.todo.name, [r["name"] for r in result["results"]])
 
 	def test_blocked_and_short_queries_refused(self):

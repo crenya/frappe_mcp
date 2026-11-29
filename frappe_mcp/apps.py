@@ -25,7 +25,7 @@ import frappe
 from frappe import _
 from frappe.permissions import get_doctypes_with_read
 
-from frappe_mcp.guards import ToolError, check_write_access, is_blocked
+from frappe_mcp.guards import ToolError, check_write_access, has_admin_access, is_blocked
 from frappe_mcp.settings import get_settings
 from frappe_mcp.utils import jsonable, schema
 
@@ -102,6 +102,20 @@ APP_GUIDES = {
 	"erpnext_shipping": """ERPNext Shipping: carriers (Parcel Service, Parcel Service Type, LetMeShip, SendCloud) for ERPNext Shipments.""",
 	"posawesome": """POS Awesome: a point-of-sale front end on ERPNext POS Invoice / Sales Invoice (is_pos 1), POS Profile, POS Opening Entry and POS Closing Entry; coupons and offers in POS Coupon and POS Offer.""",
 }
+
+
+# For users with MCP Settings > Administration Roles only (added to the Frappe guide).
+ADMIN_GUIDE = """Administration (your Administration Roles allow it; every change still waits for the user's approval):
+- Before any change: read the current state, say in one line what will change and who it affects, change one thing at a time, read it back after.
+- Users: create_document User {email, first_name, last_name, user_type 'System User' (desk) or 'Website User', send_welcome_email 1, roles: [{role}]} or role_profile_name. Disable with enabled 0 (never delete a user with history). Never change the Administrator user or your own roles; another administrator does that.
+- Employee is ERPNext/HR data (employee_name, company, date_of_joining, gender, date_of_birth, status Active); link it to its user with user_id.
+- User Permission restricts a user to records: {user, allow (DocType, e.g. Company / Branch / Warehouse), for_value, apply_to_all_doctypes 1, or applicable_for a DocType, is_default}.
+- Role permissions: read with run_action frappe.core.page.permission_manager.permission_manager.get_permissions {doctype}; add a role with ...add {parent: doctype, role, permlevel}; set rights with ...update {doctype, role, permlevel, ptype (read, write, create, delete, submit, cancel, amend, report, export, print, email, share), value 1 or 0}; remove with ...remove {doctype, role, permlevel}. Never write Custom DocPerm directly.
+- Custom Field: {dt, label, fieldtype, options (Link target or Select lines), insert_after (an existing fieldname), reqd}; fieldname comes from the label. Change a standard field's property with Property Setter {doctype_or_field 'DocField', doc_type, field_name, property (e.g. reqd, hidden, label, default, options), value, property_type (Check, Data, Text, Select)}.
+- Client Script: {dt, view 'Form' or 'List', enabled 1, script (JavaScript frappe.ui.form.on(...))}. Server Script: {script_type 'DocType Event' (reference_doctype, doctype_event like 'Before Save'), 'API' (api_method) or 'Scheduler Event' (event_frequency), script (restricted Python), disabled 0}; sites must enable server scripts. Show the full script to the user before saving and keep it small.
+- Print Format: {doc_type, module, custom_format 1, print_format_type 'Jinja', html (Jinja template with doc.*), standard 'No'}; check it with the user on one real document.
+- Settings are single DocTypes (System Settings, Selling / Buying / Stock / Accounts / HR Settings, Print Settings): get_document then update_document on the field; warn plainly before anything that affects everyone (date format, session expiry, password policy, negative stock).
+- Workflows, notifications, assignment rules and web forms are documents too: describe_doctype first, then create_document, disabled until the user has checked them where the DocType has a switch."""
 
 
 # ---------------------------------------------------------------- app-contributed tools and guides
@@ -199,6 +213,8 @@ def app_tools(builtin=()):
 def app_guide(app):
 	"""The app's own guide (mcp_guide hook) and the built-in one, joined; None when neither exists."""
 	parts = [APP_GUIDES[app]] if app in APP_GUIDES else []
+	if app == "frappe" and has_admin_access():
+		parts.append(ADMIN_GUIDE)
 	for value in _hook_values("mcp_guide", app):
 		text = _read_guide(app, value)
 		if text:

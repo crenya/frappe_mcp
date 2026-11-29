@@ -5,3 +5,5 @@
 tags
 node_modules
 __pycache__
+# Documentation lives on mcp.crenya.com/docs, never in this repository.
+docs/

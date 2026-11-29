@@ -13,15 +13,17 @@ app_license = "mit"
 # required_apps = []
 
 # Each item in the list will be shown as an app in the apps page
-# add_to_apps_screen = [
-# 	{
-# 		"name": "frappe_mcp",
-# 		"logo": "/assets/frappe_mcp/logo.png",
-# 		"title": "Frappe MCP",
-# 		"route": "/frappe_mcp",
-# 		"has_permission": "frappe_mcp.api.permission.has_app_permission"
-# 	}
-# ]
+app_logo_url = "/assets/frappe_mcp/images/crenyamcp.svg"
+
+add_to_apps_screen = [
+	{
+		"name": "frappe_mcp",
+		"logo": "/assets/frappe_mcp/images/crenyamcp.svg",
+		"title": "crenyaMCP",
+		"route": "/app/mcp-settings",
+		"has_permission": "frappe_mcp.apps_screen.has_app_permission",
+	}
+]
 
 # Includes in <head>
 # ------------------

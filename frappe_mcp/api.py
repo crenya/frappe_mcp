@@ -18,7 +18,7 @@ from frappe_mcp import audit, playbooks
 from frappe_mcp.guards import ToolError
 from frappe_mcp.oauth import www_authenticate_header
 from frappe_mcp.settings import get_settings
-from frappe_mcp.tools import TOOLS, available_tools, call_tool
+from frappe_mcp.tools import available_tools, call_tool, get_tool
 from frappe_mcp.utils import RETRY_HINT
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
@@ -38,7 +38,10 @@ INSTRUCTIONS = (
 	"cancel, amend and delete documents; every change is real, audited and shown on the "
 	"document's timeline, so confirm the intent before posting or cancelling. Call "
 	"describe_doctype (and get_new_document_defaults before creating) on a DocType you are not "
-	"familiar with, and use list_doctypes / list_reports to discover what is available. For "
+	"familiar with. describe_app maps the installed apps (Frappe's and custom ones): call it with "
+	"an app's name before working in an app you have not used, then list_doctypes / list_reports "
+	"(filter by app) to narrow down. Line items are child tables: aggregate with child (e.g. 'items') "
+	"to total them by item, item group or brand. For "
 	"recurring business tasks (collections, supplier follow-up, customer reviews, leave planning), "
 	"call list_playbooks and follow the matching playbook's company rules. " + RETRY_HINT
 )
@@ -190,7 +193,7 @@ def _tools_call(settings, user, msg_id, params):
 	arguments = params.get("arguments")
 	if arguments is None:
 		arguments = {}
-	if not isinstance(name, str) or name not in TOOLS:
+	if get_tool(name) is None:
 		return _error(msg_id, INVALID_PARAMS, _("Unknown tool: {0}").format(name))
 	if not isinstance(arguments, dict):
 		return _error(msg_id, INVALID_PARAMS, _("arguments must be an object"))
@@ -235,7 +238,8 @@ def _tools_call(settings, user, msg_id, params):
 
 
 def _is_write_tool(name):
-	return TOOLS[name]["annotations"].get("readOnlyHint") is False
+	spec = get_tool(name)
+	return bool(spec) and spec["annotations"].get("readOnlyHint") is False
 
 
 def _log_denied(settings, user, raw, message):

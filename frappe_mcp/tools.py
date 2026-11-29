@@ -15,6 +15,7 @@ from frappe.utils import getdate
 from frappe_mcp import report_defaults, safety
 from frappe_mcp.actions import ACTION_TOOLS
 from frappe_mcp.agent_tasks import AGENT_TASK_TOOLS
+from frappe_mcp.apps import APP_MAP_TOOLS, app_tools
 from frappe_mcp.attachments import ATTACHMENT_TOOLS
 from frappe_mcp.business_tools import BUSINESS_TOOLS
 from frappe_mcp.buying_tools import BUYING_TOOLS
@@ -26,15 +27,18 @@ from frappe_mcp.guards import (
 	TABLE_FIELDTYPES,
 	ToolError,
 	add_reference_filters,
+	blocked_doctypes,
 	canonical_name,
 	check_doctype,
 	check_document_references,
 	check_result_size,
+	child_readable_permlevels,
 	clamp_limit,
 	get_fieldtype,
 	is_blocked,
 	parse_order_by,
 	readable_permlevels,
+	reference_fields,
 	split_fields,
 	strip_secrets,
 	stripped_document,
@@ -72,7 +76,19 @@ def _not_single(meta):
 # ---------------------------------------------------------------- tools
 
 
-def list_doctypes(*, search=None, module=None):
+def _app_modules(app):
+	"""Module names of an installed app, for the `app` filter of the listing tools."""
+	if app is None:
+		return None
+	if app not in frappe.get_installed_apps():
+		raise ToolError(
+			_("App {0} is not installed. Installed: {1}").format(app, ", ".join(frappe.get_installed_apps()))
+		)
+	return set(frappe.get_all("Module Def", filters={"app_name": app}, pluck="name"))
+
+
+def list_doctypes(*, search=None, module=None, app=None):
+	app_modules = _app_modules(app)
 	rows = frappe.get_all(
 		"DocType",
 		filters={"istable": 0, "is_virtual": 0},
@@ -91,6 +107,8 @@ def list_doctypes(*, search=None, module=None):
 		if not (_matches(row.name, search) or _matches(row.description, search)):
 			continue
 		if module and row.module != module:
+			continue
+		if app_modules is not None and row.module not in app_modules:
 			continue
 		if is_blocked(row.name) or not frappe.has_permission(row.name, "read"):
 			continue
@@ -283,11 +301,78 @@ def _bucket(rows, group_by, period, metrics):
 	return sorted(result, key=lambda r: (r["period"] is None, r["period"] or ""))
 
 
-def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, limit=None, period=None):
+def _child_table(meta, child, permlevels):
+	"""The child DocType meta behind table field `child` of `meta`, or a ToolError naming the real tables."""
+	df = meta.get_field(child) if isinstance(child, str) else None
+	if not df or df.fieldtype not in TABLE_FIELDTYPES:
+		tables = [
+			f"{d.fieldname} ({d.options})" for d in meta.get_table_fields() if not is_blocked(d.options)
+		]
+		raise ToolError(
+			_("{0} has no child table {1}. Its tables: {2}").format(
+				meta.name, repr(child), ", ".join(tables) or _("none")
+			)
+		)
+	if is_blocked(df.options) or (permlevels is not None and (df.permlevel or 0) not in permlevels):
+		raise ToolError(_("Field {0} is not available").format(child))
+	return frappe.get_meta(df.options)
+
+
+class _Fields:
+	"""Field names of an aggregate, resolved to the parent or (with `child`) the child table.
+
+	Without a child, names are the parent's plain fieldnames. With one, a name means the child row's
+	field when the child has it, else the parent's; 'parent.<field>' always means the parent's.
+	"""
+
+	def __init__(self, meta, permlevels, child_meta=None, child_permlevels=None):
+		self.meta, self.permlevels = meta, permlevels
+		self.child_meta, self.child_permlevels = child_meta, child_permlevels
+
+	def resolve(self, name):
+		"""(fieldtype, sql column, output name)."""
+		if not isinstance(name, str):
+			raise ToolError(_("Invalid field name: {0}").format(repr(name)))
+		if self.child_meta is None:
+			return get_fieldtype(self.meta, name, self.permlevels), name, name
+		if name.startswith("parent."):
+			field = name[len("parent.") :]
+			return get_fieldtype(self.meta, field, self.permlevels), f"`tab{self.meta.name}`.`{field}`", field
+		try:
+			fieldtype = get_fieldtype(self.child_meta, name, self.child_permlevels)
+			return fieldtype, f"`tab{self.child_meta.name}`.`{name}`", name
+		except ToolError as child_error:
+			try:
+				fieldtype = get_fieldtype(self.meta, name, self.permlevels)
+			except ToolError:
+				raise child_error from None
+			return fieldtype, f"`tab{self.meta.name}`.`{name}`", name
+
+
+def _aggregate_select(function, column, alias, qualified):
+	if not qualified:
+		return sql_function(function, column, alias)
+	# a child-table column needs its table name, which the v16 dict form takes as "table.field"
+	if int(frappe.__version__.split(".")[0]) >= 16:
+		return {function.upper(): column.replace("`", ""), "as": alias}
+	return f"{function.lower()}({column}) as {alias}"
+
+
+def aggregate(
+	*, doctype, metrics, group_by=None, filters=None, order_by=None, limit=None, period=None, child=None
+):
 	meta = check_doctype(doctype)
 	doctype = meta.name
 	_not_single(meta)
 	permlevels = readable_permlevels(meta)
+	child_meta = _child_table(meta, child, permlevels) if child is not None else None
+	fields_of = _Fields(
+		meta,
+		permlevels,
+		child_meta,
+		child_readable_permlevels(child_meta, doctype) if child_meta else None,
+	)
+	qualified = child_meta is not None
 
 	if not isinstance(metrics, list) or not metrics or len(metrics) > 10:
 		raise ToolError(_("metrics must be a list of 1 to 10 {function, field} objects"))
@@ -304,11 +389,12 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 			raise ToolError(_("period needs group_by set to a date field, e.g. posting_date"))
 
 	fields, aliases, folded = [], [], []
+	group_col = group_key = None
 	if group_by is not None:
-		group_type = get_fieldtype(meta, group_by, permlevels)
+		group_type, group_col, group_key = fields_of.resolve(group_by)
 		if period is not None and group_type not in ("Date", "Datetime"):
 			raise ToolError(_("period needs a date field; {0} is {1}").format(group_by, group_type))
-		fields.append(group_by)
+		fields.append(f"{group_col} as {group_key}" if qualified else group_col)
 
 	for metric in metrics:
 		if not isinstance(metric, dict) or set(metric) - {"function", "field"}:
@@ -319,8 +405,7 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 				_("Unsupported function {0}. Allowed: {1}").format(repr(fn), ", ".join(AGGREGATE_FUNCTIONS))
 			)
 		fn = fn.lower()
-		field = metric.get("field") or "name"
-		fieldtype = get_fieldtype(meta, field, permlevels)
+		fieldtype, column, field = fields_of.resolve(metric.get("field") or "name")
 		if fn in ("sum", "avg") and fieldtype not in NUMERIC_FIELDTYPES:
 			raise ToolError(_("{0} needs a numeric field; {1} is {2}").format(fn, field, fieldtype))
 		if fn in ("min", "max") and fieldtype not in ORDERABLE_FIELDTYPES:
@@ -332,28 +417,39 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 		folded.append((fn, field, alias))
 		if period is not None and fn == "avg":
 			# an average of averages is wrong: fold sums and counts, divide at the end
-			fields.append(sql_function("sum", field, f"_sum_{field}"))
-			fields.append(sql_function("count", field, f"_count_{field}"))
+			fields.append(_aggregate_select("sum", column, f"_sum_{field}", qualified))
+			fields.append(_aggregate_select("count", column, f"_count_{field}", qualified))
 		else:
-			fields.append(sql_function(fn, field, alias))
+			fields.append(_aggregate_select(fn, column, alias, qualified))
 
-	filters = add_reference_filters(meta, validate_filters(doctype, filters))
-	allowed_order = set(aliases) | ({group_by} if group_by is not None else set())
+	filters = add_reference_filters(meta, validate_filters(doctype, filters, child_meta))
+	if child_meta is not None:
+		filters = list(filters or [])
+		# only this table's rows (a parent can hold two tables of one child DocType), and none of
+		# its rows that point at a blocked DocType
+		filters.append([child_meta.name, "parentfield", "=", child])
+		blocked = blocked_doctypes()
+		if blocked:
+			for fieldname in reference_fields(child_meta):
+				filters.append([child_meta.name, fieldname, "not in", blocked])
+	allowed_order = set(aliases) | ({group_key} if group_key is not None else set())
 	limit = clamp_limit(limit)
+	extra = {"child": child, "child_doctype": child_meta.name} if child_meta else {}
 	if period is not None:
 		rows = frappe.get_list(
 			doctype,
 			filters=filters,
 			fields=fields,
-			group_by=group_by,
-			order_by=f"{group_by} asc",
+			group_by=group_col,
+			order_by=f"{group_col} asc",
 			limit_page_length=MAX_PERIOD_SOURCE_ROWS,
 		)
-		buckets = _bucket(rows, group_by, period, folded)
+		buckets = _bucket(rows, group_key, period, folded)
 		truncated = len(rows) >= MAX_PERIOD_SOURCE_ROWS
 		return jsonable(
 			{
 				"doctype": doctype,
+				**extra,
 				"group_by": group_by,
 				"period": period,
 				"rows": buckets[-limit:],
@@ -375,11 +471,11 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 		doctype,
 		filters=filters,
 		fields=fields,
-		group_by=group_by,
+		group_by=group_col,
 		order_by=order_by or (f"{aliases[0]} desc" if group_by is not None else None),
 		limit_page_length=limit,
 	)
-	return jsonable({"doctype": doctype, "group_by": group_by, "rows": rows, "limit": limit})
+	return jsonable({"doctype": doctype, **extra, "group_by": group_by, "rows": rows, "limit": limit})
 
 
 def _report_allowed(report):
@@ -397,7 +493,8 @@ def _report_allowed(report):
 	return None
 
 
-def list_reports(*, search=None, module=None):
+def list_reports(*, search=None, module=None, app=None):
+	app_modules = _app_modules(app)
 	rows = frappe.get_all(
 		"Report",
 		filters={"disabled": 0},
@@ -407,6 +504,8 @@ def list_reports(*, search=None, module=None):
 	out, truncated = [], False
 	for row in rows:
 		if not _matches(row.name, search) or (module and row.module != module):
+			continue
+		if app_modules is not None and row.module not in app_modules:
 			continue
 		if _report_allowed(row):
 			continue
@@ -519,6 +618,10 @@ _FILTERS_SCHEMA = {
 _LIMIT_SCHEMA = {"type": "integer", "minimum": 1, "description": "Max rows (capped by MCP Settings)"}
 _SEARCH_SCHEMA = {"type": "string", "description": "Case-insensitive substring of the name"}
 _MODULE_SCHEMA = {"type": "string", "description": "Exact module name"}
+_APP_SCHEMA = {
+	"type": "string",
+	"description": "Installed app name, e.g. 'hrms' or a custom app (see describe_app)",
+}
 _DOCTYPE_SCHEMA = {"type": "string", "description": "DocType name, e.g. 'Sales Invoice'"}
 
 
@@ -527,7 +630,7 @@ TOOLS = {
 		"func": list_doctypes,
 		"annotations": READ_ANNOTATIONS,
 		"description": "List DocTypes (record types) you can read. Use to discover what data exists.",
-		"inputSchema": schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA}),
+		"inputSchema": schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA, "app": _APP_SCHEMA}),
 	},
 	"describe_doctype": {
 		"func": describe_doctype,
@@ -574,7 +677,10 @@ TOOLS = {
 			"Result columns are named '<function>_<field>' (e.g. sum_grand_total, count_name). "
 			"For trends, group_by a date field with period day/week/month/quarter/year (e.g. sales by "
 			"month: group_by posting_date, period month); rows then carry 'period' like 2026-04 or "
-			"2026-Q2, oldest first, and limit keeps the latest periods."
+			"2026-Q2, oldest first, and limit keeps the latest periods. For line-item questions (sales by "
+			"item, brand or item group; quantity sold) set child to the item table, e.g. doctype Sales "
+			"Invoice, child items, group_by item_group, metrics sum of amount; add filter docstatus 1 for "
+			"submitted documents only."
 		),
 		"inputSchema": schema(
 			{
@@ -604,6 +710,16 @@ TOOLS = {
 					"description": "'<group_by field or metric alias> asc|desc'",
 				},
 				"limit": _LIMIT_SCHEMA,
+				"child": {
+					"type": "string",
+					"description": (
+						"Aggregate the rows of one child table of the DocType, by its table field (e.g. "
+						"'items' on Sales Invoice). Metric and group_by fields then name the child row's "
+						"fields (item_code, item_group, brand, qty, amount), falling back to the parent's "
+						"(customer, posting_date); 'parent.<field>' forces the parent. Plain filters apply to "
+						"the parent; filter child rows with [child DocType, field, operator, value]."
+					),
+				},
 			},
 			["doctype", "metrics"],
 		),
@@ -612,7 +728,7 @@ TOOLS = {
 		"func": list_reports,
 		"annotations": READ_ANNOTATIONS,
 		"description": "List reports you are allowed to run.",
-		"inputSchema": schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA}),
+		"inputSchema": schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA, "app": _APP_SCHEMA}),
 	},
 	"run_report": {
 		"func": run_report,
@@ -643,6 +759,7 @@ TOOLS.update(STOCK_TOOLS)
 TOOLS.update(ATTACHMENT_TOOLS)
 TOOLS.update(PLAYBOOK_TOOLS)
 TOOLS.update(AGENT_TASK_TOOLS)
+TOOLS.update(APP_MAP_TOOLS)
 
 
 def is_available(spec):
@@ -653,8 +770,17 @@ def is_available(spec):
 	return not any_of or any(frappe.db.exists("DocType", dt) for dt in any_of)
 
 
+def get_tool(name):
+	"""A built-in tool or one an installed app adds (mcp_tools hook), or None."""
+	if not isinstance(name, str):
+		return None
+	return TOOLS.get(name) or app_tools(TOOLS).get(name)
+
+
 def available_tools():
-	return {name: spec for name, spec in TOOLS.items() if is_available(spec)}
+	tools = {name: spec for name, spec in TOOLS.items() if is_available(spec)}
+	tools.update(app_tools(TOOLS))
+	return tools
 
 
 _JSON_TYPES = {
@@ -684,7 +810,7 @@ def call_tool(name, args):
 	Every failure surfaces as ToolError with a client-safe message; unexpected exceptions are
 	logged to Error Log and never leak tracebacks.
 	"""
-	spec = TOOLS.get(name) if isinstance(name, str) else None
+	spec = get_tool(name)
 	if not spec or not is_available(spec):
 		raise ToolError(_("Unknown tool: {0}").format(name))
 	if args is None:

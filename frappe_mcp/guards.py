@@ -155,6 +155,13 @@ def readable_permlevels(meta):
 	return set(meta.get_permlevel_access("read"))
 
 
+def child_readable_permlevels(child_meta, parent_doctype):
+	"""Permission levels of a child table's fields the user may read, taken from the parent's rules."""
+	if frappe.session.user == "Administrator":
+		return None
+	return set(child_meta.get_permlevel_access("read", parenttype=parent_doctype))
+
+
 def unknown_field_message(meta, fieldname):
 	"""Name the closest real fields, so the caller can correct itself in one step instead of guessing."""
 	names = [
@@ -287,13 +294,18 @@ def _normalise_filter_list(filters):
 	return out
 
 
-def validate_filters(doctype, filters):
-	"""Validate filters given as a dict or as a list of [field, op, value] / [doctype, field, op, value]."""
+def validate_filters(doctype, filters, child_meta=None):
+	"""Validate filters given as a dict or as a list of [field, op, value] / [doctype, field, op, value].
+
+	With `child_meta` (a child table being aggregated), [<child doctype>, field, op, value] filters on
+	the child rows are accepted too, checked against the child's fields and permission levels.
+	"""
 	if filters is None or filters == {} or filters == []:
 		return filters or None
 
 	meta = frappe.get_meta(doctype)
 	permlevels = readable_permlevels(meta)
+	child_permlevels = child_readable_permlevels(child_meta, doctype) if child_meta else None
 
 	if isinstance(filters, dict):
 		out = {}
@@ -314,16 +326,24 @@ def validate_filters(doctype, filters):
 		for item in filters:
 			if not isinstance(item, list | tuple) or len(item) not in (3, 4):
 				raise ToolError(_("Each filter must be [field, operator, value]"))
+			target, target_levels = meta, permlevels
 			if len(item) == 4:
-				if item[0] != doctype:
-					raise ToolError(_("Filters on child tables are not supported"))
+				if child_meta is not None and item[0] == child_meta.name:
+					target, target_levels = child_meta, child_permlevels
+				elif item[0] != doctype:
+					raise ToolError(
+						_(
+							"Filters on child table {0} need aggregate with child set to its table field "
+							"(e.g. child 'items'); search_documents filters only on {1}'s own fields"
+						).format(item[0], doctype)
+					)
 				item = item[1:]
 			fieldname, op, value = item
-			get_fieldtype(meta, fieldname, permlevels)
+			get_fieldtype(target, fieldname, target_levels)
 			op = _normalise_operator(op)
 			out.append([fieldname, op, _validate_value(op, value)])
 		# keep the client's 4-element shape where it was used
-		return [[doctype, *row] if len(orig) == 4 else row for orig, row in zip(filters, out, strict=True)]
+		return [[orig[0], *row] if len(orig) == 4 else row for orig, row in zip(filters, out, strict=True)]
 
 	raise ToolError(_("filters must be an object or a list of [field, operator, value]"))
 

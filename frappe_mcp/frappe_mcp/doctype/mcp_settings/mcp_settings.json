@@ -46,6 +46,13 @@
    "options": "MCP Blocked DocType"
   },
   {
+   "fieldname": "payroll_roles",
+   "fieldtype": "Table",
+   "label": "Payroll Roles",
+   "options": "MCP Allowed Role",
+   "description": "Users with any of these roles may use payroll (Salary Slip, Salary Structure, Salary Structure Assignment) through MCP even though they are in Blocked DocTypes, still limited by their own ERPNext permissions. Leave empty to keep payroll blocked for everyone."
+  },
+  {
    "fieldname": "allowed_redirect_uris",
    "fieldtype": "Small Text",
    "label": "Allowed Redirect URIs",
@@ -164,6 +171,7 @@
   "log_requests",
   "allowed_roles",
   "blocked_doctypes",
+  "payroll_roles",
   "allowed_redirect_uris",
   "allow_loopback_redirects",
   "seeded_blocked_defaults",

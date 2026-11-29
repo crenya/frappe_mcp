@@ -90,10 +90,22 @@ def blocked_doctypes() -> list[str]:
 	return [row.document_type for row in settings.get("blocked_doctypes") or [] if row.document_type]
 
 
+# Payroll DocTypes a site may open to chosen roles (MCP Settings > Payroll Roles) while they stay in
+# Blocked DocTypes for everyone else. Frappe's own permissions still decide which records a user sees.
+PAYROLL_DOCTYPES = ("Salary Slip", "Salary Structure Assignment", "Salary Structure")
+
+
+def has_payroll_access(user=None) -> bool:
+	roles = {row.role for row in get_settings().get("payroll_roles") or [] if row.role}
+	return bool(roles) and bool(roles & set(frappe.get_roles(user or frappe.session.user)))
+
+
 def is_blocked(doctype) -> bool:
 	"""Case- and whitespace-insensitive, because MariaDB matches names that way."""
 	key = _key(doctype)
-	return bool(key) and key in {_key(dt) for dt in blocked_doctypes()}
+	if not key or key not in {_key(dt) for dt in blocked_doctypes()}:
+		return False
+	return not (key in {_key(dt) for dt in PAYROLL_DOCTYPES} and has_payroll_access())
 
 
 def canonical_name(doctype_of_record: str, name) -> str | None:

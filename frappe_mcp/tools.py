@@ -47,6 +47,7 @@ from frappe_mcp.guards import (
 	validate_filters,
 )
 from frappe_mcp.hr_tools import HR_TOOLS
+from frappe_mcp.master_tools import MASTER_TOOLS
 from frappe_mcp.people_tools import PEOPLE_TOOLS
 from frappe_mcp.playbooks import PLAYBOOK_TOOLS
 from frappe_mcp.sales_tools import SALES_TOOLS
@@ -760,6 +761,7 @@ TOOLS.update(ATTACHMENT_TOOLS)
 TOOLS.update(PLAYBOOK_TOOLS)
 TOOLS.update(AGENT_TASK_TOOLS)
 TOOLS.update(APP_MAP_TOOLS)
+TOOLS.update(MASTER_TOOLS)
 
 
 def is_available(spec):

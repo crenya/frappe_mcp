@@ -135,6 +135,38 @@ Invoice file attached to: {{ doctype }} {{ name }}. If the user attached the inv
 """,
 	},
 	{
+		"playbook_name": "bill_entry",
+		"title": "Bill Entry with Missing Masters",
+		"department": "Accounts",
+		"required_doctype": "Purchase Invoice",
+		"description": "Enter any supplier bill (with or without a Purchase Order): find or create the supplier and each item the right way (stock, service or fixed asset, with the right expense account), then prepare a draft Purchase Invoice.",
+		"arguments": [
+			{
+				"argument_name": "file",
+				"description": "Where the bill is: attached in this chat, or 'DocType ID' it is attached to",
+			},
+		],
+		"instructions": """# Bill entry with missing masters
+
+Bill: {{ file }}.
+
+1. Read the bill (read_attachment when it is attached to a document). Extract supplier name, tax number (GSTIN / VAT / TRN), address, bill number and date, due date, currency, every line (description, the supplier's item code, qty, unit, rate, amount, tax), and totals. Show them as a table; flag anything unreadable.
+2. `match_masters` with party_type Supplier, the supplier, and all lines in ONE call.
+3. Duplicate check: `search_documents` on Purchase Invoice with supplier and bill_no. Stop if one exists.
+4. Supplier missing: `master_setup_options` for Supplier. Propose the new supplier (name, group, type, tax number in the right field, country rules from tax_rules) and its billing Address. Create only after I say yes.
+5. Items 'similar': ask me whether each candidate is the same item. Items 'missing': call `master_setup_options` for Item once, then for each line decide stock, service or fixed asset with a one-line reason, and propose: item code and name, item group, unit, HSN/SAC when the country needs it, and
+   - stock: default warehouse in item_defaults;
+   - service: ASK me which expense account it books to (list the likely ones from the options; do not silently use the default) and put it in item_defaults for the company;
+   - fixed asset: ASK me the asset category.
+   Show all new items in one table and create them only after I confirm. Add the supplier's item code to supplier_items so the next bill matches.
+6. If a Purchase Order is open for this supplier (docstatus 1, per_billed < 100), make the invoice from it with `run_action` (make_purchase_invoice) and adjust lines; otherwise `create_document` Purchase Invoice with supplier, bill_no, bill_date, due_date, posting_date = bill date, items (item_code, qty, rate, and expense_account for service lines), and the tax template that fits the supplier and country.
+7. Compare the draft's totals and taxes with the bill and show any difference. Leave it as a draft; tell me what to check before submitting.
+
+## Company rules
+- (Edit in MCP Playbook: capitalisation limit for fixed assets, who approves new suppliers, default expense accounts by type of service.)
+""",
+	},
+	{
 		"playbook_name": "supplier_quote_comparison",
 		"title": "Supplier Quote Comparison",
 		"department": "Procurement",

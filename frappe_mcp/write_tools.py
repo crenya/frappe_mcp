@@ -19,6 +19,7 @@ from frappe_mcp.guards import (
 	TABLE_FIELDTYPES,
 	ToolError,
 	canonical_name,
+	check_admin_target,
 	check_doctype,
 	check_document_references,
 	check_write_access,
@@ -339,6 +340,7 @@ def update_document(*, doctype, name, values, child_tables_mode="replace"):
 		if child_tables_mode not in CHILD_TABLE_MODES:
 			raise ToolError(_("child_tables_mode must be one of: {0}").format(", ".join(CHILD_TABLE_MODES)))
 		meta = _check_doctype(doctype, "write")
+		check_admin_target(meta.name, name, values if isinstance(values, dict) else None)
 		doc = _load(meta, name, "write")
 		if doc.docstatus == 2:
 			raise ToolError(
@@ -410,6 +412,7 @@ def delete_document(*, doctype, name):
 	def work():
 		meta = _check_doctype(doctype, "delete")
 		_not_single(meta)
+		check_admin_target(meta.name, name)
 		doc = _load(meta, name, "delete")
 		frappe.delete_doc(meta.name, doc.name)
 		return doc, None, {"doctype": meta.name, "name": doc.name, "deleted": True}

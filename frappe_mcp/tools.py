@@ -10,6 +10,7 @@ import json
 import frappe
 from frappe import _
 from frappe.permissions import get_doctypes_with_read
+from frappe.utils import getdate
 
 from frappe_mcp import report_defaults, safety
 from frappe_mcp.actions import ACTION_TOOLS
@@ -228,7 +229,61 @@ def count_documents(*, doctype, filters=None):
 	return {"doctype": doctype, "count": int(rows[0].count if rows else 0)}
 
 
-def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, limit=None):
+PERIODS = ("day", "week", "month", "quarter", "year")
+# rows of daily groups read before bucketing into weeks, months, quarters or years (about 13 years of days)
+MAX_PERIOD_SOURCE_ROWS = 5000
+
+
+def _period_key(value, period):
+	d = getdate(value)
+	if period == "day":
+		return str(d)
+	if period == "week":
+		y, w, _ = d.isocalendar()
+		return f"{y}-W{w:02d}"
+	if period == "month":
+		return f"{d.year}-{d.month:02d}"
+	if period == "quarter":
+		return f"{d.year}-Q{(d.month - 1) // 3 + 1}"
+	return str(d.year)
+
+
+def _bucket(rows, group_by, period, metrics):
+	"""Daily (or per-timestamp) groups folded into periods; avg comes from the sums and counts."""
+	out = {}
+	for row in rows:
+		value = row.get(group_by)
+		key = _period_key(value, period) if value else None
+		acc = out.setdefault(key, {"period": key})
+		for fn, field, alias in metrics:
+			v = row.get(alias)
+			if fn == "count":
+				acc[alias] = acc.get(alias, 0) + (v or 0)
+			elif fn == "sum":
+				acc[alias] = acc.get(alias, 0) + (v or 0)
+			elif fn == "avg":
+				acc[f"_sum_{field}"] = acc.get(f"_sum_{field}", 0) + (row.get(f"_sum_{field}") or 0)
+				acc[f"_count_{field}"] = acc.get(f"_count_{field}", 0) + (row.get(f"_count_{field}") or 0)
+			elif v is not None:
+				acc[alias] = (
+					v
+					if alias not in acc or acc[alias] is None
+					else (min if fn == "min" else max)(acc[alias], v)
+				)
+	result = []
+	for acc in out.values():
+		for fn, field, alias in metrics:
+			if fn == "avg":
+				n = acc.pop(f"_count_{field}", 0)
+				total = acc.pop(f"_sum_{field}", 0)
+				acc[alias] = (total / n) if n else None
+			if fn in ("sum", "avg") and isinstance(acc.get(alias), float):
+				acc[alias] = round(acc[alias], 6)  # drop float noise from adding many rows
+		result.append(acc)
+	return sorted(result, key=lambda r: (r["period"] is None, r["period"] or ""))
+
+
+def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, limit=None, period=None):
 	meta = check_doctype(doctype)
 	doctype = meta.name
 	_not_single(meta)
@@ -237,9 +292,22 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 	if not isinstance(metrics, list) or not metrics or len(metrics) > 10:
 		raise ToolError(_("metrics must be a list of 1 to 10 {function, field} objects"))
 
-	fields, aliases = [], []
+	# models often send one field as a list
+	if isinstance(group_by, list):
+		if len(group_by) != 1 or not isinstance(group_by[0], str):
+			raise ToolError(_("group_by takes one field"))
+		group_by = group_by[0]
+	if period is not None:
+		if period not in PERIODS:
+			raise ToolError(_("period must be one of {0}").format(", ".join(PERIODS)))
+		if group_by is None:
+			raise ToolError(_("period needs group_by set to a date field, e.g. posting_date"))
+
+	fields, aliases, folded = [], [], []
 	if group_by is not None:
-		get_fieldtype(meta, group_by, permlevels)
+		group_type = get_fieldtype(meta, group_by, permlevels)
+		if period is not None and group_type not in ("Date", "Datetime"):
+			raise ToolError(_("period needs a date field; {0} is {1}").format(group_by, group_type))
 		fields.append(group_by)
 
 	for metric in metrics:
@@ -261,12 +329,47 @@ def aggregate(*, doctype, metrics, group_by=None, filters=None, order_by=None, l
 		if alias in aliases:
 			continue
 		aliases.append(alias)
-		fields.append(sql_function(fn, field, alias))
+		folded.append((fn, field, alias))
+		if period is not None and fn == "avg":
+			# an average of averages is wrong: fold sums and counts, divide at the end
+			fields.append(sql_function("sum", field, f"_sum_{field}"))
+			fields.append(sql_function("count", field, f"_count_{field}"))
+		else:
+			fields.append(sql_function(fn, field, alias))
 
 	filters = add_reference_filters(meta, validate_filters(doctype, filters))
 	allowed_order = set(aliases) | ({group_by} if group_by is not None else set())
-	order_by = parse_order_by(doctype, order_by, extra_allowed=allowed_order, only=allowed_order)
 	limit = clamp_limit(limit)
+	if period is not None:
+		rows = frappe.get_list(
+			doctype,
+			filters=filters,
+			fields=fields,
+			group_by=group_by,
+			order_by=f"{group_by} asc",
+			limit_page_length=MAX_PERIOD_SOURCE_ROWS,
+		)
+		buckets = _bucket(rows, group_by, period, folded)
+		truncated = len(rows) >= MAX_PERIOD_SOURCE_ROWS
+		return jsonable(
+			{
+				"doctype": doctype,
+				"group_by": group_by,
+				"period": period,
+				"rows": buckets[-limit:],
+				"limit": limit,
+				**(
+					{
+						"note": _("Only the first {0} days were read; narrow the date filter.").format(
+							MAX_PERIOD_SOURCE_ROWS
+						)
+					}
+					if truncated
+					else {}
+				),
+			}
+		)
+	order_by = parse_order_by(doctype, order_by, extra_allowed=allowed_order, only=allowed_order)
 
 	rows = frappe.get_list(
 		doctype,
@@ -468,7 +571,10 @@ TOOLS = {
 		"annotations": READ_ANNOTATIONS,
 		"description": (
 			"Compute sum/avg/min/max/count over a DocType, optionally grouped by one field. "
-			"Result columns are named '<function>_<field>' (e.g. sum_grand_total, count_name)."
+			"Result columns are named '<function>_<field>' (e.g. sum_grand_total, count_name). "
+			"For trends, group_by a date field with period day/week/month/quarter/year (e.g. sales by "
+			"month: group_by posting_date, period month); rows then carry 'period' like 2026-04 or "
+			"2026-Q2, oldest first, and limit keeps the latest periods."
 		),
 		"inputSchema": schema(
 			{
@@ -488,6 +594,10 @@ TOOLS = {
 					},
 				},
 				"group_by": {"type": "string"},
+				"period": {
+					"enum": list(PERIODS),
+					"description": "With a date group_by: fold the rows into days, weeks, months, quarters or years",
+				},
 				"filters": _FILTERS_SCHEMA,
 				"order_by": {
 					"type": "string",

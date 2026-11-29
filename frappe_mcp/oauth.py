@@ -49,6 +49,9 @@ REGISTER_WINDOW_SECONDS = 3600
 # RFC 8252 7.3: native apps (Claude Code, Cursor, VS Code, desktop MCP clients) receive the code on
 # a loopback listener whose port is chosen at run time, so these match on any port and path.
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+# The Crenya MCP phone app's own scheme (RFC 8252 private-use URI): iOS suspends an app while the browser
+# is open, so phones cannot receive a loopback redirect. Exact match only; PKCE still guards the code.
+NATIVE_APP_REDIRECTS = {"crenyamcp://callback"}
 
 
 def www_authenticate_header():
@@ -209,7 +212,10 @@ def is_redirect_allowed(uri, settings=None, allowed=None):
 	settings = settings or get_settings()
 	if uri in (allowed if allowed is not None else allowed_redirect_uris(settings)):
 		return True
-	return bool(settings.get("allow_loopback_redirects")) and is_loopback_redirect(uri)
+	# native apps (desktop loopback, the phone app's scheme) share the one switch
+	return bool(settings.get("allow_loopback_redirects")) and (
+		is_loopback_redirect(uri) or uri in NATIVE_APP_REDIRECTS
+	)
 
 
 def is_loopback_redirect(uri):

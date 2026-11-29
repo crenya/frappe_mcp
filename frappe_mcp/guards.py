@@ -100,10 +100,91 @@ def has_payroll_access(user=None) -> bool:
 	return bool(roles) and bool(roles & set(frappe.get_roles(user or frappe.session.user)))
 
 
+# Administration (MCP Settings > Administration Roles): users with one of those roles may read and
+# change these DocTypes through MCP although they are in Blocked / Write Blocked DocTypes, still within
+# their own Frappe permissions. Schema (DocType, DocField), credentials, logs, MCP's own settings and
+# app internals are not on this list and stay blocked for everyone.
+ADMIN_DOCTYPES = (
+	# users and access
+	"User",
+	"Has Role",
+	"User Permission",
+	"Role",
+	"Role Profile",
+	"Module Profile",
+	"Session Default Settings",
+	# role permissions are read here and changed only through ADMIN_METHODS (permission manager)
+	"DocPerm",
+	"Custom DocPerm",
+	# customisation
+	"Custom Field",
+	"Property Setter",
+	"Client Script",
+	"Server Script",
+	"Website Script",
+	"Print Format",
+	"Report",
+	"Workspace",
+	"Custom HTML Block",
+	"Translation",
+	# automation
+	"Notification",
+	"Auto Email Report",
+	"Workflow",
+	"Workflow State",
+	"Workflow Action Master",
+	"Assignment Rule",
+	# website
+	"Web Form",
+	"Web Page",
+	"Website Settings",
+	"Website Theme",
+	# settings
+	"System Settings",
+	"Print Settings",
+	"Navbar Settings",
+)
+# changed only through the Role Permissions Manager's methods, never written directly: a first Custom
+# DocPerm row replaces all of a DocType's standard permissions
+ADMIN_READ_ONLY_DOCTYPES = ("DocPerm", "Custom DocPerm")
+_PERMISSION_MANAGER = "frappe.core.page.permission_manager.permission_manager."
+ADMIN_READ_METHODS = (_PERMISSION_MANAGER + "get_roles_and_doctypes", _PERMISSION_MANAGER + "get_permissions")
+ADMIN_WRITE_METHODS = (
+	_PERMISSION_MANAGER + "add",
+	_PERMISSION_MANAGER + "update",
+	_PERMISSION_MANAGER + "remove",
+)
+# user records nobody changes through MCP
+PROTECTED_USERS = ("Administrator", "Guest")
+# User fields that change who the user is or what they may do: not changed on one's own record
+SELF_USER_FIELDS = ("roles", "role_profile_name", "module_profile", "block_modules", "user_type", "enabled")
+# fields never returned or queried, for anyone (Password fields are stripped everywhere already)
+SECRET_FIELDS = {
+	"User": (
+		"api_key",
+		"reset_password_key",
+		"last_reset_password_key_generated_on",
+		"last_ip",
+		"last_known_versions",
+	),
+}
+
+
+def has_admin_access(user=None) -> bool:
+	roles = {row.role for row in get_settings().get("admin_roles") or [] if row.role}
+	return bool(roles) and bool(roles & set(frappe.get_roles(user or frappe.session.user)))
+
+
+def is_admin_doctype(doctype) -> bool:
+	return _key(doctype) in {_key(dt) for dt in ADMIN_DOCTYPES}
+
+
 def is_blocked(doctype) -> bool:
 	"""Case- and whitespace-insensitive, because MariaDB matches names that way."""
 	key = _key(doctype)
 	if not key or key not in {_key(dt) for dt in blocked_doctypes()}:
+		return False
+	if is_admin_doctype(doctype) and has_admin_access():
 		return False
 	return not (key in {_key(dt) for dt in PAYROLL_DOCTYPES} and has_payroll_access())
 
@@ -200,7 +281,7 @@ def get_fieldtype(meta, fieldname, permlevels=None):
 	if not df or df.fieldtype in NON_DATA_FIELDTYPES or getattr(df, "is_virtual", 0):
 		raise ToolError(unknown_field_message(meta, fieldname))
 
-	if df.fieldtype == "Password":
+	if df.fieldtype == "Password" or fieldname in SECRET_FIELDS.get(meta.name, ()):
 		raise ToolError(_("Field {0} is not available").format(fieldname))
 
 	if permlevels is not None and (df.permlevel or 0) not in permlevels:
@@ -394,6 +475,8 @@ def clamp_limit(limit) -> int:
 def strip_secrets(doctype, data: dict) -> dict:
 	"""Remove Password fields (and blocked child tables) from a document dict, recursively."""
 	meta = frappe.get_meta(doctype)
+	for fieldname in SECRET_FIELDS.get(meta.name, ()):
+		data.pop(fieldname, None)
 	for df in meta.fields:
 		if df.fieldtype == "Password":
 			data.pop(df.fieldname, None)
@@ -481,12 +564,54 @@ def write_blocked_doctypes() -> list[str]:
 def is_write_blocked(doctype) -> bool:
 	"""Case- and whitespace-insensitive, like `is_blocked`."""
 	key = _key(doctype)
-	return bool(key) and key in {_key(dt) for dt in write_blocked_doctypes()}
+	if not key:
+		return False
+	if key in {_key(dt) for dt in ADMIN_READ_ONLY_DOCTYPES}:
+		return True
+	if key not in {_key(dt) for dt in write_blocked_doctypes()}:
+		return False
+	return not (is_admin_doctype(doctype) and has_admin_access())
 
 
 def check_write_blocked(doctype) -> None:
+	if _key(doctype) in {_key(dt) for dt in ADMIN_READ_ONLY_DOCTYPES}:
+		raise ToolError(
+			_(
+				"Role permissions are changed with the Role Permissions Manager: run_action "
+				"frappe.core.page.permission_manager.permission_manager.add / update / remove"
+			)
+		)
 	if is_write_blocked(doctype):
-		raise ToolError(_("DocType {0} cannot be changed through Claude").format(doctype))
+		raise ToolError(_("DocType {0} cannot be changed through the assistant").format(doctype))
+	listed = {_key(dt) for dt in write_blocked_doctypes() + blocked_doctypes()}
+	if is_admin_doctype(doctype) and _key(doctype) in listed:
+		# reached only through Administration Roles
+		if get_settings().write_mode == "Drafts Only":
+			raise ToolError(
+				_(
+					"MCP Settings allow drafts only, so administration changes are not made through the assistant"
+				)
+			)
+		if doctype == "Server Script" and not frappe.conf.get("server_script_enabled"):
+			raise ToolError(
+				_(
+					"Server scripts are disabled on this site; a system manager enables them with bench set-config -g server_script_enabled 1"
+				)
+			)
+
+
+def check_admin_target(doctype, name, values=None) -> None:
+	"""Refuse changes to the Administrator and Guest users and to one's own roles and access."""
+	if doctype != "User":
+		return
+	if name in PROTECTED_USERS:
+		raise ToolError(_("User {0} cannot be changed through the assistant").format(name))
+	if name == frappe.session.user and (values is None or set(values) & set(SELF_USER_FIELDS)):
+		raise ToolError(
+			_(
+				"Your own roles and access are not changed through the assistant; another administrator can do it"
+			)
+		)
 
 
 def check_write_access() -> None:
@@ -496,7 +621,7 @@ def check_write_access() -> None:
 		raise ToolError(_("Write access is disabled in MCP Settings"))
 	roles = {row.role for row in settings.get("write_allowed_roles") or [] if row.role}
 	if roles and frappe.session.user != "Administrator" and not roles & set(frappe.get_roles()):
-		raise ToolError(_("You are not allowed to make changes through Claude"))
+		raise ToolError(_("You are not allowed to make changes through the assistant"))
 
 
 def blocked_methods() -> list[str]:
@@ -508,6 +633,10 @@ def is_method_blocked(dotted: str) -> bool:
 	"""Exact match, or prefix match for entries ending in `.*`. Case-sensitive."""
 	if not isinstance(dotted, str):
 		return False
+	if dotted in ADMIN_READ_METHODS and has_admin_access():
+		return False
+	if dotted in ADMIN_WRITE_METHODS and has_admin_access():
+		return get_settings().write_mode == "Drafts Only"
 	for entry in blocked_methods():
 		if entry.endswith(".*"):
 			if dotted.startswith(entry[:-1]):

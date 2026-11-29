@@ -53,6 +53,13 @@
    "description": "Users with any of these roles may use payroll (Salary Slip, Salary Structure, Salary Structure Assignment) through MCP even though they are in Blocked DocTypes, still limited by their own ERPNext permissions. Leave empty to keep payroll blocked for everyone."
   },
   {
+   "fieldname": "admin_roles",
+   "fieldtype": "Table",
+   "label": "Administration Roles",
+   "options": "MCP Allowed Role",
+   "description": "Users with any of these roles may read and change users, roles, user permissions, role permissions (through the Role Permissions Manager), custom fields, property setters, client and server scripts, print formats, reports, workspaces, notifications, workflows, web forms and system settings through MCP, although they are in Blocked or Write Blocked DocTypes. Their own Frappe permissions still apply, changes need Allow Write, and none are made under Drafts Only. Never: DocType or DocField schema, credentials and OAuth, logs, MCP Settings, the Administrator user, or one's own roles. Leave empty to keep administration blocked for everyone."
+  },
+  {
    "fieldname": "allowed_redirect_uris",
    "fieldtype": "Small Text",
    "label": "Allowed Redirect URIs",
@@ -160,7 +167,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-16 10:00:00.000000",
- "modified": "2026-10-28 12:00:00.000000",
+ "modified": "2026-11-29 23:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",
@@ -172,6 +179,7 @@
   "allowed_roles",
   "blocked_doctypes",
   "payroll_roles",
+  "admin_roles",
   "allowed_redirect_uris",
   "allow_loopback_redirects",
   "seeded_blocked_defaults",

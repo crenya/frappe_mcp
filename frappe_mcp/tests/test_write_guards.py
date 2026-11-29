@@ -127,7 +127,7 @@ class TestWriteGuards(FrappeTestCase):
 				{
 					"reference_doctype": "ToDo",
 					"reference_name": todo.name,
-					"content": "Submitted via Claude (MCP) by Administrator",
+					"content": "Submitted via MCP by Administrator",
 				},
 			)
 		)

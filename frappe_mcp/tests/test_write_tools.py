@@ -205,7 +205,7 @@ class TestWriteTools(FrappeTestCase):
 				"reference_doctype": doctype,
 				"reference_name": name,
 				"comment_type": "Info",
-				"content": f"{action} via Claude (MCP) by Administrator",
+				"content": f"{action} via MCP by Administrator",
 			},
 		)
 
@@ -507,7 +507,9 @@ class TestWriteTools(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value(PARENT_DT, hidden, "subject"), "s")
 
 	def test_write_blocked_doctypes(self):
-		with self.assertRaisesRegex(ToolError, "DocType System Settings cannot be changed through the assistant"):
+		with self.assertRaisesRegex(
+			ToolError, "DocType System Settings cannot be changed through the assistant"
+		):
 			_call(
 				"update_document",
 				doctype="System Settings",

@@ -116,7 +116,7 @@ def comment(doc, action: str) -> None:
 	"""Add an Info timeline comment to `doc`. Never raises."""
 	messages = list(frappe.local.message_log)
 	try:
-		doc.add_comment("Info", f"{action} via Claude (MCP) by {frappe.session.user}")
+		doc.add_comment("Info", f"{action} via MCP by {frappe.session.user}")
 	except Exception:
 		_log_failure()
 	finally:

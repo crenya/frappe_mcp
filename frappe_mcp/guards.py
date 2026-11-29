@@ -852,7 +852,7 @@ def to_tool_error(exc, tool) -> ToolError:
 	"""Turn any exception raised by a tool into a client-safe ToolError and clear Frappe's messages.
 
 	Validation-type errors keep Frappe's (HTML-stripped) text plus the `frappe.message_log` messages,
-	so Claude can correct the input and retry. Anything unexpected is logged to Error Log and
+	so the client can correct the input and retry. Anything unexpected is logged to Error Log and
 	reported generically. Must be called inside the `except` block that caught `exc`.
 	"""
 	try:

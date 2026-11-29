@@ -1,9 +1,7 @@
 app_name = "frappe_mcp"
 app_title = "Frappe MCP"
 app_publisher = "sammish"
-app_description = (
-	"MCP connector so Claude can read and act in Frappe / ERPNext with each user's own permissions"
-)
+app_description = "MCP connector so AI assistants (any MCP client) can read and act in Frappe / ERPNext with each user's own permissions"
 app_email = "sammish.thundiyil@gmail.com"
 app_license = "mit"
 
@@ -275,6 +273,7 @@ website_redirects = [
 ]
 
 # adds WWW-Authenticate to 401s Frappe raises on the MCP endpoint before it runs
+before_request = ["frappe_mcp.oauth.before_request"]
 after_request = ["frappe_mcp.oauth.after_request"]
 
 # write-safety rules for documents saved while an MCP tool runs (no-ops otherwise)

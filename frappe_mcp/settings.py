@@ -127,7 +127,7 @@ def get_settings():
 	return frappe.get_cached_doc("MCP Settings")
 
 
-# Seeded into MCP Settings > Write Blocked DocTypes (same seed-once rule): readable by Claude, but
+# Seeded into MCP Settings > Write Blocked DocTypes (same seed-once rule): readable by the assistant, but
 # never changed by the write tools, because they configure the system itself.
 DEFAULT_WRITE_BLOCKED = [
 	"System Settings",

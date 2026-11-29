@@ -6,16 +6,25 @@
   redirect URIs allow-listed in MCP Settings.
 - The `WWW-Authenticate` challenge for 401s on the MCP endpoint, including the 401s Frappe raises
   itself (in `validate_auth`) before the endpoint runs, added by the `after_request` hook.
+- Client ID Metadata Documents (the MCP spec's preferred registration): a client whose client_id is
+  an https URL is accepted by fetching that document and keeping an `OAuth Client` named by the URL,
+  restricted to the allow-listed redirect URIs (`before_request` hook).
+- RFC 8707 resource indicators: a `resource` sent to the authorize, approve or token endpoint must
+  name this site's MCP endpoint; anything else is refused (`before_request` hook).
+- RFC 9207: the authorization response carries `iss` (added to the approve redirect in
+  `after_request`).
 
 Authorization, consent, token issuing (with PKCE) and revocation are Frappe's own
 `frappe.integrations.oauth2` endpoints.
 """
 
+import ipaddress
 import json
 import re
+import socket
 import time
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import frappe
 from frappe import _
@@ -27,6 +36,14 @@ from werkzeug.wrappers import Response
 from frappe_mcp.settings import get_settings
 
 MCP_ENDPOINT = "/api/method/frappe_mcp.api.mcp"
+AUTHORIZE_PATH = "/api/method/frappe.integrations.oauth2.authorize"
+APPROVE_PATH = "/api/method/frappe.integrations.oauth2.approve"
+TOKEN_PATH = "/api/method/frappe.integrations.oauth2.get_token"
+OAUTH_PATHS = (AUTHORIZE_PATH, APPROVE_PATH, TOKEN_PATH)
+CIMD_MAX_BYTES = 16 * 1024
+CIMD_TIMEOUT_SECONDS = 5
+CIMD_REFRESH_SECONDS = 3600
+MAX_CLIENT_ID_LENGTH = 140  # Frappe's name column
 MCP_PATH_RE = re.compile(r"^/api/(?:v1/|v2/)?method/frappe_mcp\.api\.mcp/?$")
 PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource"
 
@@ -41,7 +58,7 @@ DEFAULT_TOKEN_ENDPOINT_AUTH_METHOD = "client_secret_post"
 # OAuth Clients created by register() carry this suffix in app_name (shown on Frappe's consent
 # screen) so they can be told apart from manually created clients and rate limited.
 CLIENT_NAME_SUFFIX = " (MCP)"
-DEFAULT_CLIENT_NAME = "Claude"
+DEFAULT_CLIENT_NAME = "MCP client"
 MAX_CLIENT_NAME_LENGTH = 100
 MAX_CLIENTS_PER_DAY = 50  # global backstop
 REGISTER_LIMIT_PER_IP = 10
@@ -59,15 +76,107 @@ def www_authenticate_header():
 
 
 def after_request(response, request):
-	"""`after_request` hook: Frappe calls it with (response, request) after every request, also when
-	`validate_auth` raised 401 for an Authorization header that resolved to Guest (expired or revoked
-	Bearer token, wrong API key) — there `mcp()` never ran, so add the challenge here."""
-	if response is None or request is None or response.status_code != 401:
+	"""`after_request` hook: Frappe calls it with (response, request) after every request.
+
+	- 401 on the MCP endpoint: also when `validate_auth` raised 401 for an Authorization header that
+	  resolved to Guest (expired or revoked Bearer token, wrong API key) — there `mcp()` never ran, so
+	  add the challenge here.
+	- The approve redirect back to the client: add `iss` (RFC 9207), so the client can tell which
+	  authorization server answered.
+	"""
+	if response is None or request is None:
 		return
-	if not MCP_PATH_RE.match(request.path or ""):
+	path = request.path or ""
+	if response.status_code == 401 and MCP_PATH_RE.match(path):
+		if "WWW-Authenticate" not in response.headers:
+			response.headers["WWW-Authenticate"] = www_authenticate_header()
+	elif path == APPROVE_PATH and response.status_code in (301, 302, 303, 307):
+		location = response.headers.get("Location")
+		if location:
+			response.headers["Location"] = with_issuer(location)
+
+
+def with_issuer(location):
+	"""`location` with iss=<this site> added to its query, when it is an authorization response."""
+	parts = urlsplit(location)
+	query = parse_qsl(parts.query, keep_blank_values=True)
+	keys = {k for k, _v in query}
+	if "iss" in keys or not ({"code", "error"} & keys):
+		return location
+	return urlunsplit(parts._replace(query=urlencode([*query, ("iss", get_url())])))
+
+
+def accepted_resources():
+	"""The resource identifiers this site answers for: its MCP endpoint (any API version prefix,
+	with or without a trailing slash) and the site itself."""
+	site = get_url()
+	paths = (
+		"/api/method/frappe_mcp.api.mcp",
+		"/api/v1/method/frappe_mcp.api.mcp",
+		"/api/v2/method/frappe_mcp.api.mcp",
+	)
+	return {site, site + "/"} | {site + p for p in paths} | {site + p + "/" for p in paths}
+
+
+class InvalidTarget(frappe.ValidationError):
+	http_status_code = 400
+
+
+def before_request():
+	"""`before_request` hook, for Frappe's OAuth endpoints only: RFC 8707 resource check, and the
+	OAuth Client for a client that identifies itself with a metadata document URL."""
+	request = getattr(frappe, "request", None)
+	if request is None or (request.path or "") not in OAUTH_PATHS:
 		return
-	if "WWW-Authenticate" not in response.headers:
-		response.headers["WWW-Authenticate"] = www_authenticate_header()
+	form = frappe.form_dict
+	resources = request.args.getlist("resource") + request.form.getlist("resource")
+	if resources and not set(resources) <= accepted_resources():
+		raise InvalidTarget(
+			_("invalid_target: this server only issues tokens for {0}").format(get_url(MCP_ENDPOINT))
+		)
+	client_id = form.get("client_id")
+	if isinstance(client_id, str) and client_id.startswith("https://"):
+		ensure_metadata_client(client_id)
+	if request.path in (AUTHORIZE_PATH, APPROVE_PATH) and isinstance(client_id, str):
+		allow_loopback_port(client_id, form.get("redirect_uri"))
+
+
+MAX_LOOPBACK_URIS = 20
+
+
+def _without_port(uri):
+	parts = urlsplit(uri)
+	return urlunsplit(
+		parts._replace(netloc=parts.hostname if ":" not in (parts.hostname or "") else f"[{parts.hostname}]")
+	)
+
+
+def allow_loopback_port(client_id, redirect_uri):
+	"""RFC 8252 7.3: a native client registers http://localhost/callback and redirects to
+	http://localhost:<any port>/callback. Frappe matches redirect URIs exactly, so add the exact
+	loopback URI to an MCP client (signed-in user only) when the same host and path is registered."""
+	if (
+		frappe.session.user == "Guest"
+		or not isinstance(redirect_uri, str)
+		or not is_loopback_redirect(redirect_uri)
+	):
+		return
+	settings = get_settings()
+	if not settings.get("allow_loopback_redirects"):
+		return
+	row = frappe.db.get_value("OAuth Client", client_id, ["app_name", "redirect_uris"], as_dict=True)
+	if not row or not (row.app_name or "").endswith(CLIENT_NAME_SUFFIX):
+		return
+	delimiter = get_url_delimiter()
+	registered = [u for u in (row.redirect_uris or "").strip().split(delimiter) if u]
+	if redirect_uri in registered:
+		return
+	if _without_port(redirect_uri) not in {_without_port(u) for u in registered if is_loopback_redirect(u)}:
+		return
+	fixed = [u for u in registered if not is_loopback_redirect(u) or urlsplit(u).port is None]
+	extra = [u for u in registered if is_loopback_redirect(u) and urlsplit(u).port is not None]
+	updated = fixed + [*extra, redirect_uri][-MAX_LOOPBACK_URIS:]
+	frappe.db.set_value("OAuth Client", client_id, "redirect_uris", delimiter.join(updated))
 
 
 # RFC 9728 metadata must be public (fetched before login); returns only public URLs, no data.
@@ -102,6 +211,8 @@ def authorization_server():
 			"code_challenge_methods_supported": ["S256"],
 			"token_endpoint_auth_methods_supported": TOKEN_ENDPOINT_AUTH_METHODS,
 			"scopes_supported": SCOPES,
+			"client_id_metadata_document_supported": True,
+			"authorization_response_iss_parameter_supported": True,
 		}
 	)
 
@@ -187,6 +298,107 @@ def register():
 		status=201,
 		no_store=True,
 	)
+
+
+# ---------------------------------------------------------------- Client ID Metadata Documents
+
+
+class MetadataClientError(frappe.ValidationError):
+	http_status_code = 400
+
+
+def ensure_metadata_client(client_id):
+	"""Keep an OAuth Client named `client_id` (an https URL) in step with the document at that URL.
+
+	Only for a signed-in user (the authorize step after login), so anonymous requests cannot make the
+	site fetch URLs or create clients; refreshed at most once an hour. A client registered this way is
+	public: it authenticates with PKCE, and gets only redirect URIs MCP Settings allows.
+	"""
+	settings = get_settings()
+	if not settings.enabled or frappe.session.user == "Guest":
+		return
+	if len(client_id) > MAX_CLIENT_ID_LENGTH:
+		raise MetadataClientError(_("invalid_client: client_id URL is too long"))
+	cache_key = f"frappe_mcp:cimd:{client_id}"
+	exists = frappe.db.exists("OAuth Client", client_id)
+	if exists and frappe.cache.get_value(cache_key):
+		return
+
+	document = fetch_client_metadata(client_id)
+	if document.get("client_id") != client_id:
+		raise MetadataClientError(_("invalid_client: the metadata document's client_id must equal its URL"))
+	redirect_uris = document.get("redirect_uris")
+	if not isinstance(redirect_uris, list) or not all(isinstance(u, str) for u in redirect_uris):
+		raise MetadataClientError(_("invalid_client: the metadata document needs redirect_uris"))
+	allowed = allowed_redirect_uris(settings)
+	usable = [u for u in dict.fromkeys(redirect_uris) if is_redirect_allowed(u, settings, allowed)]
+	if not usable:
+		raise MetadataClientError(
+			_("invalid_redirect_uri: none of the client's redirect URIs are allowed here")
+		)
+
+	values = {
+		"app_name": sanitize_client_name(document.get("client_name")) + CLIENT_NAME_SUFFIX,
+		"redirect_uris": get_url_delimiter().join(usable),
+		"default_redirect_uri": usable[0],
+		"grant_type": "Authorization Code",
+		"response_type": "Code",
+		"scopes": get_url_delimiter().join(SCOPES),
+		"skip_authorization": 0,
+	}
+	if exists:
+		client = frappe.get_doc("OAuth Client", client_id)
+		client.update(values)
+		client.save(ignore_permissions=True)
+	else:
+		if _clients_created_today() >= MAX_CLIENTS_PER_DAY:
+			raise MetadataClientError(_("Too many client registrations today, try again later"))
+		client = frappe.get_doc(
+			{"doctype": "OAuth Client", "client_secret": frappe.generate_hash(length=32), **values}
+		)
+		client.insert(ignore_permissions=True, set_name=client_id)
+	frappe.cache.set_value(cache_key, 1, expires_in_sec=CIMD_REFRESH_SECONDS)
+
+
+def fetch_client_metadata(url):
+	"""GET a client metadata document: https only, a public address only, no redirects, small."""
+	import requests
+
+	parts = urlsplit(url)
+	if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.fragment:
+		raise MetadataClientError(_("invalid_client: client_id must be a plain https URL"))
+	if not _is_public_host(parts.hostname):
+		raise MetadataClientError(_("invalid_client: client_id must point at a public address"))
+	try:
+		with requests.get(
+			url,
+			timeout=CIMD_TIMEOUT_SECONDS,
+			allow_redirects=False,
+			stream=True,
+			headers={"Accept": "application/json"},
+		) as response:
+			if response.status_code != 200:
+				raise MetadataClientError(_("invalid_client: the metadata document could not be fetched"))
+			body = response.raw.read(CIMD_MAX_BYTES + 1, decode_content=True)
+	except requests.RequestException:
+		raise MetadataClientError(_("invalid_client: the metadata document could not be fetched")) from None
+	if len(body) > CIMD_MAX_BYTES:
+		raise MetadataClientError(_("invalid_client: the metadata document is too large"))
+	try:
+		document = json.loads(body)
+	except ValueError:
+		raise MetadataClientError(_("invalid_client: the metadata document is not JSON")) from None
+	if not isinstance(document, dict):
+		raise MetadataClientError(_("invalid_client: the metadata document is not a JSON object"))
+	return document
+
+
+def _is_public_host(hostname):
+	try:
+		infos = socket.getaddrinfo(hostname, 443, proto=socket.IPPROTO_TCP)
+	except OSError:
+		return False
+	return bool(infos) and all(ipaddress.ip_address(info[4][0]).is_global for info in infos)
 
 
 def sanitize_client_name(value):

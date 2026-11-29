@@ -44,7 +44,9 @@ class TestAdministration(FrappeTestCase):
 			admin_roles=self._orig[2],
 			write_allowed_roles=self._orig[3],
 		)
-		for name in frappe.get_all("Custom Field", {"fieldname": ["like", "%mcp_admin_test_field"]}, pluck="name"):
+		for name in frappe.get_all(
+			"Custom Field", {"fieldname": ["like", "%mcp_admin_test_field"]}, pluck="name"
+		):
 			frappe.delete_doc("Custom Field", name, force=True, ignore_permissions=True)
 		frappe.db.commit()
 

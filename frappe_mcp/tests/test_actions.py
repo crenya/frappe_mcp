@@ -240,7 +240,7 @@ class TestActions(FrappeTestCase):
 				{
 					"reference_doctype": "ToDo",
 					"reference_name": res["name"],
-					"content": "Created via Claude (MCP) by Administrator",
+					"content": "Created via MCP by Administrator",
 				},
 			)
 		)
@@ -309,7 +309,7 @@ class TestActions(FrappeTestCase):
 				{
 					"reference_doctype": "Email Group",
 					"reference_name": group.name,
-					"content": "Ran preview_welcome_url via Claude (MCP) by Administrator",
+					"content": "Ran preview_welcome_url via MCP by Administrator",
 				},
 			)
 		)

@@ -227,7 +227,7 @@ class TestDynamicClientRegistration(FrappeTestCase):
 		res = _register({"redirect_uris": DEFAULT_REDIRECT_URIS})
 		self.assertEqual(res.status_code, 201)
 		body = _json(res)
-		self.assertEqual(body["client_name"], "Claude")
+		self.assertEqual(body["client_name"], "MCP client")
 		self.assertEqual(body["token_endpoint_auth_method"], "client_secret_post")
 		frappe.set_user("Administrator")
 		client = frappe.get_doc("OAuth Client", body["client_id"])
@@ -350,8 +350,8 @@ class TestDynamicClientRegistration(FrappeTestCase):
 		cases = {
 			'<script>alert("x")</script> Claude\x00\x07\u200b': "scriptalert(x)/script Claude",
 			"  Claude\n\tDesktop  ": "Claude Desktop",
-			'<>"\x01': "Claude",
-			123: "Claude",
+			'<>"\x01': "MCP client",
+			123: "MCP client",
 			"x" * 300: "x" * 100,
 		}
 		for given, expected in cases.items():

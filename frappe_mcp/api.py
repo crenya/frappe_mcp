@@ -21,8 +21,19 @@ from frappe_mcp.settings import get_settings
 from frappe_mcp.tools import available_tools, call_tool, get_tool
 from frappe_mcp.utils import RETRY_HINT
 
-SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
+# from 2026-07-28 there is no initialize handshake: every request names its version (header and
+# params._meta), results carry resultType, and server/discover describes the server
+STATELESS_VERSIONS = ("2026-07-28",)
+# what an initialize handshake (2025 clients) negotiates to when the client asks for a version we lack
+LATEST_HANDSHAKE_VERSION = "2025-11-25"
+META_VERSION = "io.modelcontextprotocol/protocolVersion"
+META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
+TOOLS_LIST_TTL_MS = 5 * 60 * 1000
+HEADER_MISMATCH = -32020
+UNSUPPORTED_PROTOCOL_VERSION = -32022
+NAMED_METHODS = ("tools/call", "prompts/get")
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -114,12 +125,87 @@ def mcp():
 	if params is None:
 		params = {}
 
+	version, refusal = _request_version(request, msg_id, method, params)
+	if refusal is not None:
+		return _json_response(refusal, status=400)
+
 	try:
-		body = _dispatch(settings, user, msg_id, method, params)
+		body = _dispatch(settings, user, msg_id, method, params, version)
 	except Exception:
 		frappe.log_error(title="frappe_mcp endpoint error")
 		body = _error(msg_id, INTERNAL_ERROR, _("Internal error"))
+	if version in STATELESS_VERSIONS and isinstance(body.get("result"), dict):
+		body["result"].setdefault("resultType", "complete")
+		body["result"].setdefault("_meta", {})[META_SERVER_INFO] = _server_info()
 	return _json_response(body)
+
+
+def _header(request, name):
+	"""A request header, with the spec's =?base64?...?= encoding undone."""
+	value = request.headers.get(name)
+	if isinstance(value, str) and value.startswith("=?base64?") and value.endswith("?="):
+		import base64
+
+		try:
+			return base64.b64decode(value[len("=?base64?") : -2]).decode("utf-8")
+		except (ValueError, UnicodeDecodeError):
+			return None
+	return value
+
+
+def _request_version(request, msg_id, method, params):
+	"""(version, None), or (None, error body) for a 400.
+
+	The version comes from the MCP-Protocol-Version header or params._meta (2026-07-28); None when a
+	2025 client sends neither (it negotiated in initialize). Stateless requests must have matching
+	Mcp-Method and Mcp-Name headers when they send them.
+	"""
+	header = _header(request, "MCP-Protocol-Version")
+	meta = params.get("_meta") if isinstance(params, dict) else None
+	in_meta = meta.get(META_VERSION) if isinstance(meta, dict) else None
+	if header and in_meta and header != in_meta:
+		return None, _error(
+			msg_id,
+			HEADER_MISMATCH,
+			_("Header mismatch: MCP-Protocol-Version {0} does not match _meta {1}").format(header, in_meta),
+		)
+	version = in_meta or header
+	if version is None or method == "initialize":
+		return version, None
+	if version not in SUPPORTED_PROTOCOL_VERSIONS:
+		body = _error(
+			msg_id, UNSUPPORTED_PROTOCOL_VERSION, _("Unsupported protocol version: {0}").format(version)
+		)
+		body["error"]["data"] = {"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": version}
+		return None, body
+	if version in STATELESS_VERSIONS:
+		mcp_method = _header(request, "Mcp-Method")
+		if mcp_method is not None and mcp_method != method:
+			return None, _error(
+				msg_id,
+				HEADER_MISMATCH,
+				_("Header mismatch: Mcp-Method header value {0} does not match body value {1}").format(
+					repr(mcp_method), repr(method)
+				),
+			)
+		name = _header(request, "Mcp-Name")
+		if method in NAMED_METHODS and name is not None and name != params.get("name"):
+			return None, _error(
+				msg_id,
+				HEADER_MISMATCH,
+				_("Header mismatch: Mcp-Name header value {0} does not match body value {1}").format(
+					repr(name), repr(params.get("name"))
+				),
+			)
+	return version, None
+
+
+def _server_info():
+	return {"name": "frappe_mcp", "title": "crenyaMCP", "version": frappe_mcp.__version__}
+
+
+def _capabilities():
+	return {"tools": {"listChanged": False}, "prompts": {"listChanged": False}}
 
 
 def _check_access(settings, user):
@@ -136,19 +222,32 @@ def _check_access(settings, user):
 		raise _Denied(403, _("The MCP connector is only available to desk users"))
 
 
-def _dispatch(settings, user, msg_id, method, params):
+def _dispatch(settings, user, msg_id, method, params, version=None):
 	if not isinstance(params, dict):
 		return _error(msg_id, INVALID_PARAMS, _("params must be an object"))
+	stateless = version in STATELESS_VERSIONS
 
 	if method == "initialize":
 		requested = params.get("protocolVersion")
-		version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else LATEST_PROTOCOL_VERSION
+		handshake = [v for v in SUPPORTED_PROTOCOL_VERSIONS if v not in STATELESS_VERSIONS]
+		negotiated = requested if requested in handshake else LATEST_HANDSHAKE_VERSION
 		return _result(
 			msg_id,
 			{
-				"protocolVersion": version,
-				"capabilities": {"tools": {"listChanged": False}, "prompts": {"listChanged": False}},
-				"serverInfo": {"name": "frappe_mcp", "version": frappe_mcp.__version__},
+				"protocolVersion": negotiated,
+				"capabilities": _capabilities(),
+				"serverInfo": _server_info(),
+				"instructions": INSTRUCTIONS,
+			},
+		)
+
+	if method == "server/discover":
+		return _result(
+			msg_id,
+			{
+				"supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
+				"capabilities": _capabilities(),
+				"serverInfo": _server_info(),
 				"instructions": INSTRUCTIONS,
 			},
 		)
@@ -156,13 +255,18 @@ def _dispatch(settings, user, msg_id, method, params):
 	if method == "ping":
 		return _result(msg_id, {})
 
+	# lists depend on the user's permissions and the site's apps: cacheable, but only per user
+	cache = {"ttlMs": TOOLS_LIST_TTL_MS, "cacheScope": "private"} if stateless else {}
+
 	if method == "tools/list":
+		tools = available_tools()
 		return _result(
-			msg_id, {"tools": [_tool_definition(name, spec) for name, spec in available_tools().items()]}
+			msg_id,
+			{"tools": [_tool_definition(name, tools[name]) for name in sorted(tools)], **cache},
 		)
 
 	if method == "prompts/list":
-		return _result(msg_id, {"prompts": playbooks.prompt_definitions()})
+		return _result(msg_id, {"prompts": playbooks.prompt_definitions(), **cache})
 
 	if method == "prompts/get":
 		try:

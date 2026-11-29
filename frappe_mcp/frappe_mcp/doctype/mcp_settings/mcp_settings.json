@@ -134,7 +134,7 @@
    "fieldtype": "Table",
    "label": "Write Blocked DocTypes",
    "options": "MCP Blocked DocType",
-   "description": "DocTypes Claude may read but never create, change, submit, cancel, amend or delete."
+   "description": "DocTypes the assistant may read but never create, change, submit, cancel, amend or delete."
   },
   {
    "fieldname": "blocked_methods",

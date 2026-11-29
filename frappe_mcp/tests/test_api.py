@@ -188,7 +188,10 @@ class TestMCPEndpoint(FrappeTestCase):
 		self.assertEqual(
 			result["capabilities"], {"tools": {"listChanged": False}, "prompts": {"listChanged": False}}
 		)
-		self.assertEqual(result["serverInfo"], {"name": "frappe_mcp", "version": frappe_mcp.__version__})
+		self.assertEqual(
+			result["serverInfo"],
+			{"name": "frappe_mcp", "title": "crenyaMCP", "version": frappe_mcp.__version__},
+		)
 		self.assertIn("describe_doctype", result["instructions"])
 
 	def test_initialize_falls_back_to_latest(self):
@@ -391,3 +394,79 @@ class TestMCPEndpoint(FrappeTestCase):
 		finally:
 			audit._insert = orig
 		self.assertIs(body["result"]["isError"], False)
+
+
+class TestStatelessProtocol(FrappeTestCase):
+	"""MCP 2026-07-28: no handshake; each request names its version in a header and in _meta."""
+
+	V = "2026-07-28"
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+
+	def _call(self, method, params=None, headers=None, meta=True):
+		params = dict(params or {})
+		if meta:
+			params["_meta"] = {api.META_VERSION: self.V}
+		hdrs = {"MCP-Protocol-Version": self.V, "Mcp-Method": method}
+		if method in api.NAMED_METHODS:
+			hdrs["Mcp-Name"] = params.get("name")
+		hdrs.update(headers or {})
+		return _rpc(method, params, headers={k: v for k, v in hdrs.items() if v is not None})
+
+	def test_discover(self):
+		body = _json(self._call("server/discover"))
+		result = body["result"]
+		self.assertEqual(result["supportedVersions"][0], self.V)
+		self.assertIn("2025-11-25", result["supportedVersions"])
+		self.assertEqual(result["serverInfo"]["title"], "crenyaMCP")
+		self.assertEqual(result["resultType"], "complete")
+		self.assertEqual(result["_meta"][api.META_SERVER_INFO]["name"], "frappe_mcp")
+
+	def test_tools_list_is_cacheable_per_user_and_sorted(self):
+		result = _json(self._call("tools/list"))["result"]
+		self.assertEqual(result["cacheScope"], "private")
+		self.assertGreater(result["ttlMs"], 0)
+		names = [t["name"] for t in result["tools"]]
+		self.assertEqual(names, sorted(names))
+
+	def test_tools_call_without_initialize(self):
+		response = self._call("tools/call", {"name": "site_info", "arguments": {}})
+		result = _json(response)["result"]
+		self.assertFalse(result["isError"])
+		self.assertEqual(result["resultType"], "complete")
+
+	def test_unsupported_version_is_400_with_the_list(self):
+		response = _rpc("tools/list", {}, headers={"MCP-Protocol-Version": "2099-01-01"})
+		self.assertEqual(response.status_code, 400)
+		error = _json(response)["error"]
+		self.assertEqual(error["code"], api.UNSUPPORTED_PROTOCOL_VERSION)
+		self.assertIn(self.V, error["data"]["supported"])
+
+	def test_header_mismatches_are_400(self):
+		for headers, params in (
+			({"Mcp-Method": "prompts/list"}, None),
+			({"MCP-Protocol-Version": "2025-11-25"}, None),
+		):
+			response = self._call("tools/list", params, headers=headers)
+			self.assertEqual(response.status_code, 400, headers)
+			self.assertEqual(_json(response)["error"]["code"], api.HEADER_MISMATCH)
+		response = self._call(
+			"tools/call", {"name": "site_info", "arguments": {}}, headers={"Mcp-Name": "other"}
+		)
+		self.assertEqual(response.status_code, 400)
+
+	def test_base64_header_values(self):
+		import base64
+
+		encoded = "=?base64?" + base64.b64encode(b"tools/list").decode() + "?="
+		response = self._call("tools/list", headers={"Mcp-Method": encoded})
+		self.assertEqual(response.status_code, 200)
+
+	def test_old_clients_unchanged(self):
+		result = _json(_rpc("initialize", {"protocolVersion": "2025-11-25"}))["result"]
+		self.assertEqual(result["protocolVersion"], "2025-11-25")
+		self.assertNotIn("resultType", result)
+		result = _json(_rpc("initialize", {"protocolVersion": self.V}))["result"]
+		self.assertEqual(result["protocolVersion"], "2025-11-25")  # a handshake only negotiates 2025 versions
+		self.assertNotIn("cacheScope", _json(_rpc("tools/list"))["result"])

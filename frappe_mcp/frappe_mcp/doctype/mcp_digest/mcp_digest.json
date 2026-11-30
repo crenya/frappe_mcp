@@ -32,9 +32,10 @@
    "fieldname": "tool",
    "fieldtype": "Select",
    "label": "Summary",
-   "options": "receivables_summary\noverdue_purchase_orders\ncrm_pipeline\nsupport_queue\nhr_overview\nstock_reorder",
+   "options": "my_day\nreceivables_summary\noverdue_purchase_orders\ncrm_pipeline\nsupport_queue\nhr_overview\nstock_reorder",
    "reqd": 1,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "description": "my_day = the morning summary: what needs the person today, with links to each record."
   },
   {
    "fieldname": "arguments",
@@ -72,6 +73,20 @@
    "options": "Monday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday",
    "default": "Monday",
    "depends_on": "eval:doc.frequency=='Weekly'"
+  },
+  {
+   "fieldname": "send_at_hour",
+   "fieldtype": "Int",
+   "label": "Send at hour",
+   "default": "7",
+   "non_negative": 1,
+   "description": "Hour of the day (0 to 23, site time zone) from which the summary is sent."
+  },
+  {
+   "fieldname": "skip_when_empty",
+   "fieldtype": "Check",
+   "label": "Skip when there is nothing to report",
+   "default": "1"
   },
   {
    "fieldname": "recipients",
@@ -127,6 +142,8 @@
   "column_break_schedule",
   "frequency",
   "day_of_week",
+  "send_at_hour",
+  "skip_when_empty",
   "recipients",
   "playbook",
   "status_section",

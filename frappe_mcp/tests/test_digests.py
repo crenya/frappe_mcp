@@ -127,8 +127,8 @@ class TestDigests(FrappeTestCase):
 		self.assertEqual(frappe.session.user, "Administrator")
 
 	def test_scheduler_hook_and_due_selection(self):
-		self.assertIn("frappe_mcp.digests.send_due_digests", frappe.get_hooks("scheduler_events")["daily"])
-		_digest(title="_mcp daily", frequency="Daily").insert()
+		self.assertIn("frappe_mcp.digests.send_due_digests", frappe.get_hooks("scheduler_events")["hourly"])
+		_digest(title="_mcp daily", frequency="Daily", send_at_hour=0).insert()
 		_digest(title="_mcp off", frequency="Daily", enabled=0).insert()
 		sent = []
 		with patch.object(digests, "send", lambda d: sent.append(d.name)), patch.object(frappe.db, "commit"):
@@ -142,3 +142,79 @@ class TestDigests(FrappeTestCase):
 		self.addCleanup(frappe.set_user, "Administrator")
 		with self.assertRaises(frappe.PermissionError):
 			digests.send_now(digest.name)
+
+
+MY_DAY = {
+	"as_of": "2026-12-01",
+	"user": {"first_name": "Asha"},
+	"item_count": 2,
+	"items": [
+		{
+			"title": "2 invoices overdue <script>",
+			"severity": "high",
+			"detail": "INR 1,40,000",
+			"prompt": "Which customers owe the most?",
+			"records": [{"doctype": "Sales Invoice", "name": "SINV-0001", "label": "SINV-0001"}],
+			"actions": [{"label": "Open list", "open": "/app/sales-invoice?status=Overdue"}, {"label": "Remind", "do": "x"}],
+		},
+		{"title": "1 bill line without an item", "severity": "medium", "records": [], "actions": []},
+	],
+}
+
+
+class TestMorningSummary(FrappeTestCase):
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.db.rollback)
+		self.addCleanup(frappe.set_user, "Administrator")
+
+	def test_is_due_now_waits_for_the_hour_and_sends_once_a_day(self):
+		from datetime import datetime
+
+		d = frappe._dict(frequency="Daily", send_at_hour=7, last_sent=None)
+		self.assertFalse(digests.is_due_now(d, datetime(2026, 12, 1, 6, 59)))
+		self.assertTrue(digests.is_due_now(d, datetime(2026, 12, 1, 7, 5)))
+		d.last_sent = datetime(2026, 12, 1, 7, 5)
+		self.assertFalse(digests.is_due_now(d, datetime(2026, 12, 1, 9, 0)))
+		self.assertTrue(digests.is_due_now(d, datetime(2026, 12, 2, 7, 0)))
+
+	def test_render_my_day(self):
+		html = digests.render(frappe._dict(tool="my_day", title="t"), MY_DAY)
+		self.assertIn("Good morning Asha", html)
+		self.assertIn("2 things need you today", html)
+		self.assertIn("/app/sales-invoice/SINV-0001", html)
+		self.assertIn("/app/sales-invoice?status=Overdue", html)
+		self.assertIn("Which customers owe the most?", html)
+		self.assertNotIn("<script>", html)
+		self.assertEqual(digests._subject(frappe._dict(tool="my_day"), MY_DAY), "Your day: 2 to do (2026-12-01)")
+
+	def test_empty_day_is_skipped(self):
+		digest = _digest(title="_mcp my day", tool="my_day", arguments="{}", frequency="Daily").insert()
+		with patch.object(digests, "build", lambda d: {"items": [], "item_count": 0}), patch.object(
+			frappe, "sendmail"
+		) as sendmail:
+			message = digests.send(digest)
+		sendmail.assert_not_called()
+		self.assertIn("Nothing to report", message)
+		with patch.object(digests, "build", lambda d: MY_DAY), patch.object(frappe, "sendmail") as sendmail:
+			digests.send(digest)
+		sendmail.assert_called_once()
+
+	def test_tool_switches_own_summary(self):
+		from frappe_mcp.tools import call_tool
+
+		user = "mcp_morning@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc({"doctype": "User", "email": user, "first_name": "Morning", "send_welcome_email": 0}).insert(
+				ignore_permissions=True
+			)
+		frappe.set_user(user)
+		self.assertFalse(call_tool("morning_summary", {})["on"])
+		on = call_tool("morning_summary", {"action": "on", "hour": 8})
+		self.assertTrue(on["on"])
+		self.assertEqual((on["hour"], on["email"]), (8, user))
+		name = frappe.db.get_value("MCP Digest", {"run_as": user, "tool": "my_day"})
+		self.assertEqual(call_tool("morning_summary", {"action": "on"})["hour"], 8)  # keeps the hour
+		self.assertEqual(frappe.db.count("MCP Digest", {"run_as": user}), 1)
+		self.assertFalse(call_tool("morning_summary", {"action": "off"})["on"])
+		self.assertEqual(frappe.db.get_value("MCP Digest", name, "run_as"), user)

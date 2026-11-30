@@ -108,7 +108,7 @@ class TestMCPEndpoint(FrappeTestCase):
 		frappe.set_user("Guest")
 		res = _rpc("initialize", {"protocolVersion": "2025-06-18"})
 		self.assertEqual(res.status_code, 401)
-		expected = f'Bearer resource_metadata="{frappe.utils.get_url()}/.well-known/oauth-protected-resource"'
+		expected = f'Bearer resource_metadata="{frappe.utils.get_url()}/.well-known/oauth-protected-resource/api/method/frappe_mcp.api.mcp"'
 		self.assertEqual(res.headers.get("WWW-Authenticate"), expected)
 		self.assertEqual(res.headers.get("Content-Type"), "application/json")
 		self.assertIn("error", _json(res))

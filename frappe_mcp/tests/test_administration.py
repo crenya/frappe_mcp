@@ -19,11 +19,20 @@ def _user(email, roles):
 	return user
 
 
+def _ensure_role(role="Blogger"):
+	"""Blogger came with Frappe's blog module up to v15; v16 moved blogging out of core."""
+	if not frappe.db.exists("Role", role):
+		frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
+			ignore_permissions=True
+		)
+
+
 class TestAdministration(FrappeTestCase):
 	"""MCP Settings > Administration Roles lifts the default blocks on users, customisation and settings."""
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		_ensure_role()
 		settings = frappe.get_doc("MCP Settings")
 		self._orig = (
 			settings.allow_write,

@@ -396,7 +396,8 @@ class TestWriteTools(FrappeTestCase):
 
 	def test_timestamp_mismatch_message(self):
 		name = _call("create_document", doctype="ToDo", values={"description": "ts"})["name"]
-		with self.assertRaisesRegex(ToolError, "Document has been modified after you have opened it"):
+		# v15: "Document has been modified after you have opened it"; v16 names the document first
+		with self.assertRaisesRegex(ToolError, "has been modified after you have opened it"):
 			_call(
 				"update_document",
 				doctype="ToDo",

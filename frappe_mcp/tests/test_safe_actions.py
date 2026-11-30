@@ -6,12 +6,21 @@ from frappe_mcp.guards import ToolError
 from frappe_mcp.tools import available_tools, call_tool
 
 
+def _ensure_role(role="Blogger"):
+	"""Blogger came with Frappe's blog module up to v15; v16 moved blogging out of core."""
+	if not frappe.db.exists("Role", role):
+		frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
+			ignore_permissions=True
+		)
+
+
 class TestSafeActions(FrappeTestCase):
 	"""make_document, press_button and the role permission tools replace run_action for the usual
 	needs; run_action itself is offered only when MCP Settings switches it on."""
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		_ensure_role()
 		s = frappe.get_doc("MCP Settings")
 		self._orig = (
 			s.allow_write,

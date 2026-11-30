@@ -355,9 +355,11 @@ class _Fields:
 def _aggregate_select(function, column, alias, qualified):
 	if not qualified:
 		return sql_function(function, column, alias)
-	# a child-table column needs its table name, which the v16 dict form takes as "table.field"
+	# a child-table column needs its table name: v16's query engine takes it in backtick form
+	# (`tabChild`.`field`) inside a function and joins the child through the child filter that
+	# aggregate always adds
 	if int(frappe.__version__.split(".")[0]) >= 16:
-		return {function.upper(): column.replace("`", ""), "as": alias}
+		return {function.upper(): column, "as": alias}
 	return f"{function.lower()}({column}) as {alias}"
 
 

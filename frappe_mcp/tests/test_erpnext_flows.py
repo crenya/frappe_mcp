@@ -44,6 +44,10 @@ class TestERPNextFlows(FrappeTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		frappe.set_user("Administrator")
+		if not frappe.get_all("Company", limit=1):
+			import unittest
+
+			raise unittest.SkipTest("ERPNext setup is not finished on this site")
 		cls.company = _company()
 		company = frappe.get_cached_doc("Company", cls.company)
 		cls.abbr = company.abbr

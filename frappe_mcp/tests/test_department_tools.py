@@ -85,6 +85,8 @@ class TestStockTools(FrappeTestCase):
 		frappe.set_user("Administrator")
 		self.addCleanup(frappe.db.rollback)
 		warehouse = frappe.db.get_value("Warehouse", {"is_group": 0, "disabled": 0})
+		if not warehouse or not frappe.get_all("Company", limit=1):
+			self.skipTest("ERPNext setup is not finished on this site")
 		if frappe.db.exists("Item", STOCK_ITEM):
 			frappe.delete_doc("Item", STOCK_ITEM, force=True)
 		frappe.get_doc(

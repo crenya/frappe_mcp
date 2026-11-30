@@ -4,10 +4,11 @@ email names a playbook to run in that client as the next step.
 """
 
 import json
+from urllib.parse import quote
 
 import frappe
 from frappe import _
-from frappe.utils import escape_html, flt, getdate, now_datetime, today, validate_email_address
+from frappe.utils import escape_html, flt, get_url, getdate, now_datetime, today, validate_email_address
 
 from frappe_mcp import audit
 from frappe_mcp.guards import ToolError
@@ -17,8 +18,9 @@ from frappe_mcp.tools import TOOLS, call_tool
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 MAX_EMAIL_ROWS = 30
 
-# (heading, path into the tool result, columns) per summary tool
+# (heading, path into the tool result, columns) per summary tool; my_day has its own layout
 LAYOUT = {
+	"my_day": [],
 	"receivables_summary": [
 		(
 			"Customers, most overdue first",
@@ -179,6 +181,16 @@ def validate_digest(digest):
 		validate_email_address(email, throw=True)
 
 
+def is_due_now(digest, now=None):
+	"""Hourly check: due today, the send hour has come, and not yet sent today."""
+	now = now or now_datetime()
+	if not is_due(digest, now.date()):
+		return False
+	if now.hour < (digest.send_at_hour or 0):
+		return False
+	return not digest.last_sent or getdate(digest.last_sent) < now.date()
+
+
 def is_due(digest, day=None):
 	day = getdate(day or today())
 	if digest.frequency == "Daily":
@@ -219,7 +231,65 @@ def _get(result, path):
 	return result
 
 
+def _desk_url(doctype, name):
+	return get_url(f"/app/{frappe.scrub(doctype).replace('_', '-')}/{quote(str(name))}")
+
+
+def _render_my_day(digest, result):
+	"""The morning summary: a short list a person reads on the phone, each item with its records and
+	the pages to open; the prompt is what to ask the assistant to fix it."""
+	link = "color:#2563eb"
+	items = result.get("items") or []
+	first = escape_html((result.get("user") or {}).get("first_name") or "")
+	count = result.get("item_count") or len(items)
+	parts = [f"<p>{_('Good morning {0},').format(first) if first else _('Good morning,')}</p>"]
+	if not items:
+		parts.append(f"<p>{_('Nothing needs you today.')}</p>")
+	else:
+		parts.append(
+			"<p><b>"
+			+ (_("1 thing needs you today.") if count == 1 else _("{0} things need you today.").format(count))
+			+ "</b></p>"
+		)
+	for item in items:
+		dot = {"high": "#dc2626", "medium": "#d97706"}.get(item.get("severity"), "#6b7280")
+		lines = [
+			f"<div style='margin:0 0 16px;padding-left:10px;border-left:3px solid {dot}'>"
+			f"<b>{escape_html(item.get('title') or '')}</b>"
+		]
+		if item.get("detail"):
+			lines.append(f"<br><span style='color:#555'>{escape_html(item['detail'])}</span>")
+		refs = [
+			f"<a style='{link}' href='{escape_html(_desk_url(r['doctype'], r['name']))}'>{escape_html(r.get('label') or r['name'])}</a>"
+			for r in item.get("records") or []
+			if r.get("doctype") and r.get("name")
+		]
+		if refs:
+			lines.append("<br>" + ", ".join(refs))
+		opens = [
+			f"<a style='{link}' href='{escape_html(get_url(a['open']))}'>{escape_html(a['label'])}</a>"
+			for a in item.get("actions") or []
+			if a.get("open")
+		]
+		if opens:
+			lines.append("<br>" + " · ".join(opens))
+		if item.get("prompt"):
+			lines.append(
+				f"<br><span style='color:#555'>{_('Ask your assistant')}: “{escape_html(item['prompt'])}”</span>"
+			)
+		lines.append("</div>")
+		parts.append("".join(lines))
+	if count > len(items):
+		parts.append(f"<p>{_('{0} more in your assistant.').format(count - len(items))}</p>")
+	parts.append(
+		f"<p style='color:#888'>{_('Only what you may see in {0} is included. Turn this email off by asking your assistant to stop the morning summary, or in MCP Digest.').format(escape_html(get_url()))}</p>"
+	)
+	return "".join(parts)
+
+
 def render(digest, result):
+	if digest.tool == "my_day":
+		return _render_my_day(digest, result)
 	style = "border:1px solid #ddd;padding:4px 8px;text-align:left"
 	parts = [f"<p>{escape_html(digest.title)}: {_('as of')} {_cell(result.get('as_of'))}</p>"]
 	totals = result.get("totals_by_currency")
@@ -273,14 +343,30 @@ def render(digest, result):
 	return "".join(parts)
 
 
+def _subject(digest, result):
+	day = getdate(result.get("as_of") or today())
+	if digest.tool == "my_day":
+		n = result.get("item_count") or 0
+		return _("Your day: {0} to do ({1})").format(n, day) if n else _("Your day ({0})").format(day)
+	return f"{digest.title} ({day})"
+
+
 def send(digest):
 	"""Build and email one digest; records the outcome on the digest and in MCP Request Log."""
 	status, error = "Success", None
 	try:
 		result = build(digest)
+		if digest.skip_when_empty and digest.tool == "my_day" and not result.get("items"):
+			frappe.db.set_value(
+				"MCP Digest",
+				digest.name,
+				{"last_sent": now_datetime(), "last_status": _("Nothing to report; not sent")},
+				update_modified=False,
+			)
+			return _("Nothing to report; not sent")
 		frappe.sendmail(
 			recipients=_recipients(digest),
-			subject=f"{digest.title} ({getdate(result.get('as_of') or today())})",
+			subject=_subject(digest, result),
 			message=render(digest, result),
 			reference_doctype="MCP Digest",
 			reference_name=digest.name,
@@ -308,10 +394,11 @@ def send(digest):
 
 
 def send_due_digests():
-	"""Daily scheduler job."""
+	"""Hourly scheduler job: each digest goes out once on its day, from its send hour."""
+	now = now_datetime()
 	for name in frappe.get_all("MCP Digest", filters={"enabled": 1}, pluck="name"):
 		digest = frappe.get_doc("MCP Digest", name)
-		if not is_due(digest):
+		if not is_due_now(digest, now):
 			continue
 		try:
 			send(digest)

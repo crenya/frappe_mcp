@@ -28,12 +28,27 @@ class TestGlobalSearch(FrappeTestCase):
 			).insert(ignore_permissions=True)
 
 	def setUp(self):
+		from frappe.desk.doctype.global_search_settings.global_search_settings import (
+			get_doctypes_for_global_search,
+		)
+
 		frappe.set_user("Administrator")
+		if "ToDo" not in get_doctypes_for_global_search():
+			self.skipTest("ToDo is not in this site's Global Search Settings")
 		self.addCleanup(frappe.set_user, "Administrator")
 		self.todo = frappe.get_doc(
 			{"doctype": "ToDo", "description": f"Call {WORD} {WORDS} about the bill"}
 		).insert()
 		sync_global_search()
+		# v16 searches with a full-text index, which only sees committed rows
+		frappe.db.commit()
+		self.addCleanup(self._remove, self.todo.name)
+
+	def _remove(self, name):
+		frappe.set_user("Administrator")
+		frappe.delete_doc("ToDo", name, force=True, ignore_permissions=True)
+		frappe.db.delete("__global_search", {"doctype": "ToDo", "name": name})
+		frappe.db.commit()
 
 	def test_finds_a_record_by_words_in_it(self):
 		result = call_tool("global_search", {"text": WORD})

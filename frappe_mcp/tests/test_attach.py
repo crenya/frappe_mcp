@@ -30,6 +30,12 @@ def _b64(data):
 	return base64.b64encode(data).decode()
 
 
+def _stored(file_name):
+	"""The stored bytes (File.get_content() may decode a PDF as text on Frappe v16)."""
+	with open(frappe.get_doc("File", file_name).get_full_path(), "rb") as f:
+		return f.read()
+
+
 class TestAttach(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -97,7 +103,7 @@ class TestAttach(FrappeTestCase):
 		self.assertEqual(result["is_private"], 1)
 		files = self._files()
 		self.assertEqual([f.name for f in files], [result["file"]])
-		self.assertEqual(frappe.get_doc("File", result["file"]).get_content(), PDF)
+		self.assertEqual(_stored(result["file"]), PDF)
 		log = frappe.get_all(
 			"MCP Request Log",
 			filters={"tool": "attach_file", "reference_name": self.todo.name},
@@ -176,7 +182,7 @@ class TestAttach(FrappeTestCase):
 			"create_upload_link", {"doctype": "ToDo", "name": self.todo.name, "file_name": "scan.pdf"}
 		)
 		result = self._post(link["upload_url"], {"file": (io.BytesIO(PDF), "scan.pdf")}, None)
-		self.assertEqual(frappe.get_doc("File", result["file"]).get_content(), PDF)
+		self.assertEqual(_stored(result["file"]), PDF)
 		with self.assertRaises(frappe.PermissionError):
 			self._post("https://x/?token=made-up", PDF)
 

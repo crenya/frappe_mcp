@@ -31,6 +31,7 @@ from frappe import _
 from frappe.oauth import get_url_delimiter
 from frappe.rate_limiter import rate_limit
 from frappe.utils import add_days, get_url, now_datetime
+from werkzeug.exceptions import HTTPException
 from werkzeug.wrappers import Response
 
 from frappe_mcp.settings import get_settings
@@ -71,8 +72,14 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 NATIVE_APP_REDIRECTS = {"crenyamcp://callback"}
 
 
+MCP_PROTECTED_RESOURCE_PATH = PROTECTED_RESOURCE_PATH + MCP_ENDPOINT  # RFC 9728 path-suffixed form
+AUTH_SERVER_PATH = "/.well-known/oauth-authorization-server"
+
+
 def www_authenticate_header():
-	return f'Bearer resource_metadata="{get_url()}{PROTECTED_RESOURCE_PATH}"'
+	# the resource-specific metadata, which this app always serves (also on Frappe v16, where the
+	# site-wide /.well-known/ paths may belong to Frappe's own OAuth metadata)
+	return f'Bearer resource_metadata="{get_url()}{MCP_PROTECTED_RESOURCE_PATH}"'
 
 
 def after_request(response, request):
@@ -88,8 +95,14 @@ def after_request(response, request):
 		return
 	path = request.path or ""
 	if response.status_code == 401 and MCP_PATH_RE.match(path):
-		if "WWW-Authenticate" not in response.headers:
-			response.headers["WWW-Authenticate"] = www_authenticate_header()
+		# always this app's challenge: Frappe v16 adds its own (after this hook), pointing at site-wide
+		# metadata whose resource is the site, not the MCP endpoint; v16 applies
+		# frappe.local.response_headers last, so the challenge goes there too
+		challenge = www_authenticate_header()
+		response.headers["WWW-Authenticate"] = challenge
+		extra = getattr(frappe.local, "response_headers", None)
+		if extra is not None:
+			extra["WWW-Authenticate"] = challenge
 	elif path == APPROVE_PATH and response.status_code in (301, 302, 303, 307):
 		location = response.headers.get("Location")
 		if location:
@@ -122,11 +135,47 @@ class InvalidTarget(frappe.ValidationError):
 	http_status_code = 400
 
 
+class _Answered(HTTPException):
+	"""Ends the request with a ready response (Frappe returns an HTTPException's own response)."""
+
+	def __init__(self, response):
+		super().__init__(response=response)
+
+
+def _core_serves(kind):
+	"""Frappe v16 answers /.well-known/ itself when its OAuth Settings switch the metadata on."""
+	try:
+		from frappe.integrations.oauth2 import is_oauth_metadata_enabled
+	except ImportError:
+		return False  # Frappe v15: the paths reach this app through website_redirects
+	return bool(is_oauth_metadata_enabled(kind))
+
+
+def _well_known(path):
+	"""This app's discovery documents for a /.well-known/ path, or None to leave the path alone."""
+	if path.rstrip("/") == MCP_PROTECTED_RESOURCE_PATH:
+		return protected_resource()
+	if path.rstrip("/") == PROTECTED_RESOURCE_PATH and not _core_serves("resource"):
+		return protected_resource()
+	if path.rstrip("/") == AUTH_SERVER_PATH and not _core_serves("auth_server"):
+		return authorization_server()
+	return None
+
+
 def before_request():
-	"""`before_request` hook, for Frappe's OAuth endpoints only: RFC 8707 resource check, and the
-	OAuth Client for a client that identifies itself with a metadata document URL."""
+	"""`before_request` hook: this app's /.well-known/ discovery documents (answered here because
+	Frappe v16 routes every /.well-known/ path to its own handler before website redirects run), and,
+	for Frappe's OAuth endpoints, the RFC 8707 resource check and the OAuth Client of a client that
+	identifies itself with a metadata document URL."""
 	request = getattr(frappe, "request", None)
-	if request is None or (request.path or "") not in OAUTH_PATHS:
+	if request is None:
+		return
+	path = request.path or ""
+	if path.startswith("/.well-known/") and request.method in ("GET", "HEAD"):
+		if get_settings().enabled and (response := _well_known(path)) is not None:
+			raise _Answered(response)
+		return
+	if path not in OAUTH_PATHS:
 		return
 	form = frappe.form_dict
 	resources = request.args.getlist("resource") + request.form.getlist("resource")

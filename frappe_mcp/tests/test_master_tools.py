@@ -14,6 +14,14 @@ class TestMasterTools(FrappeTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		frappe.set_user("Administrator")
+		if not frappe.get_all("Company", limit=1) or not frappe.db.get_value(
+			"Supplier Group", {"is_group": 0}
+		):
+			import unittest
+
+			raise unittest.SkipTest("ERPNext setup is not finished on this site")
+		if not frappe.db.exists("UOM", "Nos"):
+			frappe.get_doc({"doctype": "UOM", "uom_name": "Nos"}).insert(ignore_permissions=True)
 		# Item insert commits (search index), so these records are made once and removed at the end
 		cls.supplier = (
 			frappe.db.get_value("Supplier", {"supplier_name": SUPPLIER})

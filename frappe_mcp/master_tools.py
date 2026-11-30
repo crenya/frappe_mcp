@@ -108,6 +108,8 @@ def _company(company):
 	companies = frappe.get_list("Company", pluck="name", limit_page_length=2)
 	if len(companies) == 1:
 		return companies[0]
+	if not companies:
+		raise ToolError(_("No company is set up on this site yet; finish the ERPNext setup first"))
 	raise ToolError(_("Several companies exist: pass company"))
 
 

@@ -816,9 +816,12 @@ EXPECTED_ERRORS = (frappe.ValidationError, frappe.NameError, frappe.PermissionEr
 
 
 def _plain(text) -> str:
+	import html
+
 	from frappe.utils import strip_html
 
-	return strip_html(str(text or "")).strip()
+	# v16 escapes messages ("Done &amp; dusted"): the client shows plain text, so undo the entities
+	return html.unescape(strip_html(str(text or ""))).strip()
 
 
 def _logged_messages() -> list[str]:

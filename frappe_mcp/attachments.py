@@ -85,14 +85,21 @@ def _load_file(file):
 	if (doc.file_size or 0) > MAX_FILE_BYTES:
 		raise ToolError(_("File is larger than {0} MB").format(MAX_FILE_BYTES // (1024 * 1024)))
 	try:
-		content = doc.get_content()
+		content = _raw_bytes(doc)
 	except (FileNotFoundError, IsADirectoryError):
 		raise ToolError(_("{0} is missing from the file storage").format(doc.file_name))
-	if isinstance(content, str):
-		content = content.encode()
 	if len(content) > MAX_FILE_BYTES:
 		raise ToolError(_("File is larger than {0} MB").format(MAX_FILE_BYTES // (1024 * 1024)))
 	return doc, content
+
+
+def _raw_bytes(doc):
+	"""The stored file exactly as saved. File.get_content() may decode it as text (Frappe v16 tries
+	fallback encodings such as windows-1252, which turn a PDF or photo into a string), and encoding
+	that string back would corrupt the bytes."""
+	doc.validate_file_path()
+	with open(doc.get_full_path(), "rb") as f:
+		return f.read()
 
 
 def _page_range(pages, count):

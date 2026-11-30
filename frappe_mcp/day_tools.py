@@ -19,7 +19,9 @@ SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 RECORDS_PER_ITEM = 5
 
 
-def _item(department, key, title, count, severity, prompt, records=(), detail=None):
+def _item(department, key, title, count, severity, prompt, records=(), detail=None, actions=()):
+	"""`prompt` is the main fix, asked as a question; `actions` are buttons: {label, do} asks the
+	assistant to do a step, {label, open} opens a page on the site (a /app/ path)."""
 	return {
 		"department": department,
 		"key": key,
@@ -29,7 +31,16 @@ def _item(department, key, title, count, severity, prompt, records=(), detail=No
 		"detail": detail,
 		"prompt": prompt,
 		"records": list(records)[:RECORDS_PER_ITEM],
+		"actions": list(actions),
 	}
+
+
+def _do(label, prompt):
+	return {"label": label, "do": prompt}
+
+
+def _open(label, path):
+	return {"label": label, "open": path.replace(" ", "%20")}
 
 
 def _ref(doctype, name, label=None):
@@ -167,11 +178,22 @@ def _receivables(user, as_of):
 	if not rows:
 		return []
 	totals, old, customers = {}, {}, set()
+	newly = 0
 	for r in rows:
 		totals[r.currency] = totals.get(r.currency, 0) + flt(r.outstanding_amount)
 		customers.add(r.customer)
 		if date_diff(as_of, r.due_date) > 60:
 			old[r.currency] = old.get(r.currency, 0) + flt(r.outstanding_amount)
+		if date_diff(as_of, r.due_date) <= 7:
+			newly += 1
+	details = [
+		d
+		for d in (
+			_("{0} is more than 60 days late").format(_money(old)) if old else None,
+			_("{0} became overdue in the last 7 days").format(newly) if newly else None,
+		)
+		if d
+	]
 	return [
 		_item(
 			"Accounts",
@@ -181,7 +203,14 @@ def _receivables(user, as_of):
 			"high" if old else "medium",
 			_("Which customers owe us past their due date? Oldest and largest first, and draft reminders."),
 			[_ref("Sales Invoice", r.name, f"{r.customer} · {r.name}") for r in rows],
-			_("{0} is more than 60 days late").format(_money(old)) if old else None,
+			"; ".join(details) or None,
+			[
+				_do(
+					_("Draft reminders"),
+					_("Draft a payment reminder for each customer with overdue invoices, oldest first."),
+				),
+				_open(_("Receivables report"), "/app/query-report/Accounts Receivable"),
+			],
 		)
 	]
 
@@ -209,6 +238,15 @@ def _payables(user, as_of):
 			_("Which supplier invoices are due this week or already overdue?"),
 			[_ref("Purchase Invoice", r.name, f"{r.supplier} · {r.name}") for r in rows],
 			_("{0} already past due").format(late) if late else None,
+			[
+				_do(
+					_("Plan payments"),
+					_(
+						"Which supplier invoices should I pay this week? Suggest a payment plan, oldest first."
+					),
+				),
+				_open(_("Payables report"), "/app/query-report/Accounts Payable"),
+			],
 		)
 	]
 
@@ -363,6 +401,9 @@ def _support(user, as_of):
 				[_ref(doctype, r["name"], _ticket_label(r)) for r in mine["oldest"]],
 			)
 		)
+	# HD Ticket or Issue, whichever the queue read
+	for item in items:
+		item["actions"] = [_open(_("Open tickets"), f"/app/{doctype.lower().replace(' ', '-')}?status=Open")]
 	return items
 
 
@@ -390,6 +431,13 @@ def _buying(user, as_of):
 			_("Which purchase orders are late? Group by supplier and draft chaser emails."),
 			[_ref("Purchase Order", r.name, f"{r.supplier_name} · {r.name}") for r in rows],
 			_("Oldest {0} days late").format(date_diff(as_of, rows[0].schedule_date)),
+			[
+				_do(
+					_("Draft chaser emails"),
+					_("Draft one chaser email per supplier for their late purchase orders."),
+				),
+				_open(_("Open purchase orders"), "/app/purchase-order?status=To Receive and Bill"),
+			],
 		)
 	]
 
@@ -414,8 +462,207 @@ def _stock(user, as_of):
 				for r in result["rows"]
 			],
 			_("{0} already below zero").format(below_zero) if below_zero else None,
+			[
+				_do(
+					_("Draft material requests"),
+					_(
+						"Prepare draft material requests for the items below their reorder level, by warehouse."
+					),
+				),
+				_open(_("Stock report"), "/app/query-report/Stock Projected Qty"),
+			],
 		)
 	]
+
+
+def _bill_lines_without_item(user, as_of):
+	"""Draft bills with lines not linked to an item yet: usually an item missing from the records."""
+	rows = query(
+		"Purchase Invoice",
+		[["docstatus", "=", 0], ["Purchase Invoice Item", "item_code", "is", "not set"]],
+		["name", "supplier", "bill_no"],
+		"`tabPurchase Invoice`.modified desc",  # the item join makes a bare "modified" ambiguous
+	)
+	if not rows:
+		return []
+	names = list(dict.fromkeys(r.name for r in rows))
+	first = names[0]
+	return [
+		_item(
+			"Accounts",
+			"bill_lines_without_item",
+			_("{0} draft bills have lines without an item").format(len(names)),
+			len(names),
+			"medium",
+			_(
+				"Draft purchase invoice {0} has lines that are not linked to an item. Check them with match_masters and set up the missing items properly."
+			).format(first),
+			[_ref("Purchase Invoice", n) for n in names],
+			_("The items are probably not in your records yet"),
+			[
+				_do(
+					_("Set up the missing items"),
+					_(
+						"For the draft purchase invoices with lines without an item, find or set up each missing item properly, then update the bills."
+					),
+				),
+				_open(_("Open draft bills"), "/app/purchase-invoice?docstatus=0"),
+			],
+		)
+	]
+
+
+DRAFT_DOCTYPES = (
+	"Sales Invoice",
+	"Purchase Invoice",
+	"Payment Entry",
+	"Journal Entry",
+	"Delivery Note",
+	"Purchase Receipt",
+)
+
+
+def _drafts_to_finish(user, as_of):
+	"""Drafts left for more than 2 days: posted late or forgotten."""
+	items = []
+	cutoff = add_days(as_of, -2)
+	for doctype in DRAFT_DOCTYPES:
+		if not _exists(doctype) or not frappe.has_permission(doctype, "read"):
+			continue
+		rows = query(
+			doctype, [["docstatus", "=", 0], ["modified", "<", cutoff]], ["name", "modified"], "modified asc"
+		)
+		if rows:
+			items.append((doctype, rows))
+	if not items:
+		return []
+	total = sum(len(r) for _dt, r in items)
+	return [
+		_item(
+			"Accounts",
+			"stale_drafts",
+			_("{0} drafts have waited more than 2 days").format(total),
+			total,
+			"low",
+			_(
+				"Show the drafts older than 2 days by type, and say for each whether it looks ready to submit."
+			),
+			[_ref(dt, r.name, f"{dt} · {r.name}") for dt, rows in items for r in rows],
+			", ".join(f"{len(rows)} {dt}" for dt, rows in items),
+			[
+				_do(
+					_("Review drafts"),
+					_(
+						"Review the drafts older than 2 days: which are ready to submit and what is missing in the rest?"
+					),
+				)
+			],
+		)
+	]
+
+
+def _late_deliveries(user, as_of):
+	rows = query(
+		"Sales Order",
+		[
+			["docstatus", "=", 1],
+			["per_delivered", "<", 100],
+			["status", "not in", ["Closed", "Completed", "On Hold"]],
+			["delivery_date", "<", as_of],
+		],
+		["name", "customer_name", "delivery_date"],
+		"delivery_date asc",
+	)
+	if not rows:
+		return []
+	return [
+		_item(
+			"Sales",
+			"late_deliveries",
+			_("{0} sales orders are past their delivery date").format(len(rows)),
+			len(rows),
+			"high" if date_diff(as_of, rows[0].delivery_date) > 7 else "medium",
+			_("Which sales orders are late to deliver? Group by customer, with what is still to deliver."),
+			[_ref("Sales Order", r.name, f"{r.customer_name} · {r.name}") for r in rows],
+			_("Oldest {0} days late").format(date_diff(as_of, rows[0].delivery_date)),
+			[
+				_do(
+					_("Plan deliveries"),
+					_(
+						"Plan the late deliveries: which sales orders can be delivered from current stock? Prepare draft delivery notes for those."
+					),
+				),
+				_open(_("Orders to deliver"), "/app/sales-order?status=To Deliver and Bill"),
+			],
+		)
+	]
+
+
+def _bank_unreconciled(user, as_of):
+	rows = query(
+		"Bank Transaction",
+		[["docstatus", "=", 1], ["status", "=", "Unreconciled"]],
+		["name", "date", "bank_account"],
+		"date asc",
+	)
+	if not rows:
+		return []
+	return [
+		_item(
+			"Accounts",
+			"bank_unreconciled",
+			_("{0} bank transactions are not reconciled").format(len(rows)),
+			len(rows),
+			"medium" if date_diff(as_of, rows[0].date) > 30 else "low",
+			_("Match the unreconciled bank transactions to payments and journal entries, oldest first."),
+			[_ref("Bank Transaction", r.name, f"{r.date} · {r.name}") for r in rows],
+			_("Oldest from {0}").format(rows[0].date),
+			[_open(_("Bank reconciliation"), "/app/bank-reconciliation-tool")],
+		)
+	]
+
+
+def _default_actions():
+	"""Buttons for items whose check does not set its own."""
+	return {
+		"workflow_actions": [
+			_do(
+				_("Review approvals"),
+				_(
+					"Show the documents waiting for my workflow action, oldest first, with what each one needs."
+				),
+			),
+			_open(_("Open my approvals"), "/app/workflow-action?status=Open"),
+		],
+		"leave_to_approve": [
+			_do(
+				_("Review leave"),
+				_(
+					"Show the leave applications waiting for my approval, with each person's balance and overlaps."
+				),
+			),
+			_open(_("Open leave applications"), "/app/leave-application?status=Open"),
+		],
+		"expenses_to_approve": [
+			_do(
+				_("Review expenses"),
+				_("Show the expense claims waiting for my approval, with anything unusual."),
+			),
+			_open(_("Open expense claims"), "/app/expense-claim?approval_status=Draft"),
+		],
+		"todos_due": [_open(_("Open my to-dos"), "/app/todo?status=Open")],
+		"leave_pending": [_open(_("Open leave applications"), "/app/leave-application?status=Open")],
+		"no_salary_structure": [_open(_("Salary structure assignments"), "/app/salary-structure-assignment")],
+		"holiday_list_ending": [
+			_do(
+				_("Draft next year's holidays"),
+				_(
+					"Draft next year's holiday list, copying the weekly offs and asking me for the festival dates."
+				),
+			),
+			_open(_("Holiday lists"), "/app/holiday-list"),
+		],
+	}
 
 
 # (check, DocTypes it needs, at least one of)
@@ -432,6 +679,10 @@ CHECKS = (
 	(_support, (), ("HD Ticket", "Issue")),
 	(_buying, ("Purchase Order",), ()),
 	(_stock, ("Bin", "Item", "Stock Ledger Entry"), ()),
+	(_bill_lines_without_item, ("Purchase Invoice",), ()),
+	(_drafts_to_finish, (), ()),
+	(_late_deliveries, ("Sales Order",), ()),
+	(_bank_unreconciled, ("Bank Transaction",), ()),
 )
 
 
@@ -450,6 +701,15 @@ def my_day(*, as_of=None, limit=None):
 		except (ToolError, frappe.PermissionError):
 			frappe.clear_last_message()
 			skipped.append(name)
+		except Exception:
+			# one broken check (a site's customisation, a version difference) must not hide the rest
+			frappe.log_error(title=f"frappe_mcp my_day check {name}")
+			frappe.clear_last_message()
+			skipped.append(name)
+	defaults = _default_actions()
+	for item in items:
+		if not item["actions"]:
+			item["actions"] = defaults.get(item["key"], [])
 	items.sort(key=lambda i: (SEVERITY_ORDER[i["severity"]], -i["count"]))
 	full_name = frappe.utils.get_fullname(user)
 	return jsonable(
@@ -478,8 +738,10 @@ DAY_TOOLS = {
 			"documents waiting for their approval (workflow, leave, expenses), their due tasks, overdue "
 			"receivables and payables due this week, HR gaps (open leave, employees without a salary "
 			"structure, holiday lists ending), support tickets past SLA or unassigned or assigned to them, "
-			"late purchase orders and stock to reorder. Items come most urgent first, each with a ready "
-			"follow-up prompt. Call this first when the user asks what is pending or opens a new chat."
+			"late purchase orders and sales deliveries, stock to reorder, draft bills with lines missing an "
+			"item, drafts left unfinished and unreconciled bank transactions. Items come most urgent first, "
+			"each with a ready follow-up prompt and fix buttons (actions: {label, do} to ask you to do a "
+			"step, {label, open} to open a page on the site). Call this first when the user asks what is pending or opens a new chat."
 		),
 		"inputSchema": schema(
 			{

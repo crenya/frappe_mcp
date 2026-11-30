@@ -283,6 +283,7 @@ def authorization_server():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 @rate_limit(limit=REGISTER_LIMIT_PER_IP, seconds=REGISTER_WINDOW_SECONDS)
 def register():
+	_count_registration()
 	settings = get_settings()
 	if not settings.enabled:
 		return _error(403, "access_denied", _("The MCP connector is disabled on this site"))
@@ -525,3 +526,47 @@ def _json_response(body, status=200, no_store=False):
 		response.headers["Cache-Control"] = "no-store"
 		response.headers["Pragma"] = "no-cache"
 	return response
+
+
+def _registration_key():
+	return frappe.cache.make_key(f"frappe_mcp:register:{frappe.local.request_ip or 'unknown'}")
+
+
+def _count_registration():
+	"""Mirrors the register rate limit in a key of our own (Frappe's limiter key differs between
+	versions), so the status check can say how many registrations this address has left."""
+	key = _registration_key()
+	if not frappe.cache.get(key):
+		frappe.cache.setex(key, REGISTER_WINDOW_SECONDS, 0)
+	frappe.cache.incrby(key, 1)
+
+
+def _registrations_left():
+	key = _registration_key()
+	used = int(frappe.cache.get(key) or 0)
+	ttl = frappe.cache.ttl(key) if used else 0
+	return max(REGISTER_LIMIT_PER_IP - used, 0), max(int(ttl or 0), 0)
+
+
+# Public by design, like the discovery documents: the connection check in apps runs before sign-in.
+# It names only what an app needs to connect, never data or settings beyond these switches.
+# nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+@rate_limit(limit=60, seconds=60)
+def status():
+	from frappe_mcp import __version__
+
+	settings = get_settings()
+	left, reset_seconds = _registrations_left()
+	return {
+		"frappe_mcp": __version__,
+		"frappe": int(str(frappe.__version__).split(".")[0] or 0),
+		"enabled": bool(settings.enabled),
+		"site": get_url(),
+		"mcp_endpoint": get_url(MCP_ENDPOINT),
+		"registration_endpoint": get_url("/api/method/frappe_mcp.oauth.register"),
+		"desktop_sign_in": bool(settings.allow_loopback_redirects),
+		"registrations_left": left,
+		"registration_limit": REGISTER_LIMIT_PER_IP,
+		"registrations_reset_seconds": reset_seconds,
+	}

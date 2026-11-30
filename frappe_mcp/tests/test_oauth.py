@@ -188,6 +188,23 @@ class TestDynamicClientRegistration(FrappeTestCase):
 		frappe.local.request_ip = ip
 		frappe.local.form_dict = frappe._dict(cmd=REGISTER_CMD)
 
+	def test_status_counts_registrations(self):
+		from frappe_mcp import __version__
+
+		before = oauth.status()
+		self.assertEqual(before["frappe_mcp"], __version__)
+		self.assertTrue(before["enabled"])
+		self.assertTrue(before["desktop_sign_in"])
+		self.assertTrue(before["mcp_endpoint"].endswith("/api/method/frappe_mcp.api.mcp"))
+		self.assertGreaterEqual(before["frappe"], 15)
+		self.assertEqual(before["registrations_left"], before["registration_limit"])
+		self.assertEqual(_register({"redirect_uris": ["http://127.0.0.1:53682/callback"]}).status_code, 201)
+		self._use_ip(frappe.local.request_ip)
+		after = oauth.status()
+		self.assertEqual(after["registrations_left"], before["registration_limit"] - 1)
+		self.assertGreater(after["registrations_reset_seconds"], 0)
+		frappe.cache.delete(oauth._registration_key())
+
 	def test_register_creates_client(self):
 		res = _register(
 			{

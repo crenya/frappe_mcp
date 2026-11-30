@@ -53,6 +53,7 @@ from frappe_mcp.people_tools import PEOPLE_TOOLS
 from frappe_mcp.playbooks import PLAYBOOK_TOOLS
 from frappe_mcp.sales_tools import SALES_TOOLS
 from frappe_mcp.search_tools import SEARCH_TOOLS
+from frappe_mcp.settings import get_settings
 from frappe_mcp.site_tools import SITE_TOOLS
 from frappe_mcp.stock_tools import STOCK_TOOLS
 from frappe_mcp.support_tools import SUPPORT_TOOLS
@@ -767,7 +768,10 @@ TOOLS.update(HOWTO_TOOLS)
 
 
 def is_available(spec):
-	"""Tools with `requires` (e.g. ERPNext DocTypes) are offered only when those DocTypes exist."""
+	"""Tools with `requires` (e.g. ERPNext DocTypes) are offered only when those DocTypes exist, and
+	tools with `setting` only when that MCP Settings switch is on."""
+	if spec.get("setting") and not get_settings().get(spec["setting"]):
+		return False
 	if not all(frappe.db.exists("DocType", dt) for dt in spec.get("requires") or ()):
 		return False
 	any_of = spec.get("requires_any")

@@ -133,12 +133,21 @@ class TestERPNextFlows(FrappeTestCase):
 				.name
 			)
 
+	def _set_run_action(self, value):
+		frappe.db.set_single_value("MCP Settings", "allow_run_action", value)
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+
 	def setUp(self):
 		frappe.set_user("Administrator")
 		settings = frappe.get_doc("MCP Settings")
 		orig_allow = settings.allow_write
 		orig_roles = [row.role for row in settings.get("write_allowed_roles") or []]
 		self.addCleanup(self._settings, orig_allow, orig_roles)
+		# bank reconciliation calls the tool page's functions, which only run_action reaches
+		orig_run_action = settings.allow_run_action
+		frappe.db.set_single_value("MCP Settings", "allow_run_action", 1)
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		self.addCleanup(self._set_run_action, orig_run_action)
 		# writes on, and only for accounts users: proves the role path for a real user
 		self._settings(1, ["Accounts User"])
 		frappe.set_user(USER)
@@ -247,12 +256,7 @@ class TestERPNextFlows(FrappeTestCase):
 	def test_sales_order_to_invoice_to_payment(self):
 		so = self._create_sales_order(rate=150)
 
-		made = _call(
-			"run_action",
-			method=f"{SALES_ORDER_MODULE}.make_sales_invoice",
-			args={"source_name": so},
-			save=True,
-		)
+		made = _call("make_document", from_doctype="Sales Order", from_name=so, to_doctype="Sales Invoice")
 		invoice = made["result"]
 		self.assertEqual(invoice["doctype"], "Sales Invoice")
 		self.assertEqual(invoice["docstatus"], 0)
@@ -266,10 +270,10 @@ class TestERPNextFlows(FrappeTestCase):
 		)
 
 		paid = _call(
-			"run_action",
-			method=f"{PAYMENT_ENTRY_MODULE}.get_payment_entry",
-			args={"dt": "Sales Invoice", "dn": si},
-			save=True,
+			"make_document",
+			from_doctype="Sales Invoice",
+			from_name=si,
+			to_doctype="Payment Entry",
 			values={"reference_no": "_mcp SO flow", "reference_date": today()},
 		)["result"]
 		self.assertEqual(paid["doctype"], "Payment Entry")

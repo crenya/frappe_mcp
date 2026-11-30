@@ -85,8 +85,7 @@ class TestAdministration(FrappeTestCase):
 			self._custom_field()
 		with self.assertRaisesRegex(ToolError, "not an allowed action"):
 			call_tool(
-				"run_action",
-				{"method": PM + "add", "args": {"parent": "ToDo", "role": "Blogger", "permlevel": 0}},
+				"set_role_permission", {"action": "add", "doctype": "ToDo", "role": "Blogger", "permlevel": 0}
 			)
 
 	def test_administration_roles_open_users_customisation_and_permissions(self):
@@ -100,7 +99,7 @@ class TestAdministration(FrappeTestCase):
 		self.assertEqual(created["doctype"], "Custom Field")
 		call_tool("update_document", {"doctype": "User", "name": OTHER, "values": {"first_name": "Renamed"}})
 		self.assertEqual(frappe.db.get_value("User", OTHER, "first_name"), "Renamed")
-		perms = call_tool("run_action", {"method": PM + "get_permissions", "args": {"doctype": "ToDo"}})
+		perms = call_tool("get_role_permissions", {"doctype": "ToDo"})
 		self.assertTrue(perms)
 		self.assertIn(
 			"User Permission", call_tool("describe_app", {"app": "frappe", "module": "Desk"})["guide"]
@@ -143,8 +142,7 @@ class TestAdministration(FrappeTestCase):
 			self._custom_field()
 		with self.assertRaisesRegex(ToolError, "not an allowed action"):
 			call_tool(
-				"run_action",
-				{"method": PM + "add", "args": {"parent": "ToDo", "role": "Blogger", "permlevel": 0}},
+				"set_role_permission", {"action": "add", "doctype": "ToDo", "role": "Blogger", "permlevel": 0}
 			)
 		if not frappe.conf.get("server_script_enabled"):
 			frappe.set_user("Administrator")

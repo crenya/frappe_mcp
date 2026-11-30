@@ -126,7 +126,7 @@ Invoice file attached to: {{ doctype }} {{ name }}. If the user attached the inv
 2. Extract: supplier, invoice number, invoice date, due date, currency, each line (description, qty, rate, amount), taxes and grand total. Show them as a table and point out anything unreadable.
 3. Find the Purchase Order: the one the file is attached to, or `search_documents` on Purchase Order for this supplier with docstatus 1 and per_billed < 100. Ask me if more than one fits.
 4. Check for a duplicate: `search_documents` on Purchase Invoice with supplier and bill_no = the invoice number. Stop and tell me if one exists.
-5. Create the draft from the order: `run_action` with method `erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_invoice`, args {"source_name": "<PO>"}, save true, and values bill_no, bill_date, due_date, plus qty/rate per line where the invoice differs (keep the PO lines; drop lines the supplier did not bill).
+5. Create the draft from the order: `make_document` from Purchase Order <PO> to Purchase Invoice, with values bill_no, bill_date, due_date, plus qty/rate per line where the invoice differs (keep the PO lines; drop lines the supplier did not bill).
 6. Run `three_way_match` on the new draft and report each line's issues next to the invoice figures.
 7. Leave it as a draft. Do not submit; tell me what a person should check before posting.
 
@@ -159,7 +159,7 @@ Bill: {{ file }}.
    - service: ASK me which expense account it books to (list the likely ones from the options; do not silently use the default) and put it in item_defaults for the company;
    - fixed asset: ASK me the asset category.
    Show all new items in one table and create them only after I confirm. Add the supplier's item code to supplier_items so the next bill matches.
-6. If a Purchase Order is open for this supplier (docstatus 1, per_billed < 100), make the invoice from it with `run_action` (make_purchase_invoice) and adjust lines; otherwise `create_document` Purchase Invoice with supplier, bill_no, bill_date, due_date, posting_date = bill date, items (item_code, qty, rate, and expense_account for service lines), and the tax template that fits the supplier and country.
+6. If a Purchase Order is open for this supplier (docstatus 1, per_billed < 100), make the invoice from it with `make_document` (Purchase Order to Purchase Invoice) and adjust lines; otherwise `create_document` Purchase Invoice with supplier, bill_no, bill_date, due_date, posting_date = bill date, items (item_code, qty, rate, and expense_account for service lines), and the tax template that fits the supplier and country.
 7. Compare the draft's totals and taxes with the bill and show any difference. Leave it as a draft; tell me what to check before submitting.
 
 ## Company rules

@@ -187,10 +187,21 @@ def before_request():
 	if isinstance(client_id, str) and client_id.startswith("https://"):
 		ensure_metadata_client(client_id)
 	if request.path in (AUTHORIZE_PATH, APPROVE_PATH) and isinstance(client_id, str):
+		one_line_redirect_uris(client_id)
 		allow_loopback_port(client_id, form.get("redirect_uri"))
 
 
 MAX_LOOPBACK_URIS = 20
+
+
+def one_line_redirect_uris(client_id):
+	"""Frappe's own client registration (v16 `register_client`) and the OAuth Client form keep one
+	redirect URI per line, but Frappe checks a redirect against the list split on spaces, so a client
+	with more than one URI fails with "Mismatching redirect URI". Store them space-separated."""
+	uris = frappe.db.get_value("OAuth Client", client_id, "redirect_uris")
+	if not uris or "\n" not in uris and "\r" not in uris and "\t" not in uris:
+		return
+	frappe.db.set_value("OAuth Client", client_id, "redirect_uris", get_url_delimiter().join(uris.split()))
 
 
 def _without_port(uri):

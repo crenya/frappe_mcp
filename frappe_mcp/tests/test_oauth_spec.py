@@ -159,3 +159,28 @@ class TestClientMetadataDocument(FrappeTestCase):
 			"http://localhost:54321/other",
 			frappe.db.get_value("OAuth Client", CLIENT_URL, "redirect_uris").split(),
 		)
+
+
+class TestRedirectUriLines(FrappeTestCase):
+	"""Frappe v16's own registration stores one redirect URI per line; its check splits on spaces."""
+
+	def test_line_separated_uris_are_stored_space_separated(self):
+		frappe.set_user("Administrator")
+		uris = [f"http://127.0.0.1:{port}/callback" for port in (53682, 53683, 53684)]
+		client = frappe.get_doc(
+			{
+				"doctype": "OAuth Client",
+				"app_name": "Lines test",
+				"scopes": "all openid",
+				"redirect_uris": "\n".join(uris),
+				"default_redirect_uri": uris[0],
+			}
+		).insert(ignore_permissions=True)
+		_request(oauth.AUTHORIZE_PATH, {"client_id": client.name, "redirect_uri": uris[1]})
+		oauth.before_request()
+		stored = frappe.db.get_value("OAuth Client", client.name, "redirect_uris")
+		self.assertEqual(stored, " ".join(uris))
+		from frappe.oauth import OAuthWebRequestValidator
+
+		self.assertTrue(OAuthWebRequestValidator().validate_redirect_uri(client.name, uris[1], None))
+		frappe.db.rollback()

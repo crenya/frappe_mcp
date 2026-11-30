@@ -52,7 +52,8 @@ INSTRUCTIONS = (
 	"familiar with. describe_app maps the installed apps (Frappe's and custom ones): call it with "
 	"an app's name before working in an app you have not used, then list_doctypes / list_reports "
 	"(filter by app) to narrow down. Line items are child tables: aggregate with child (e.g. 'items') "
-	"to total them by item, item group or brand. For "
+	"to total them by item, item group or brand. When a user asks how to do something, call how_to "
+	"for the DocType and answer with this site's links, required fields and approvals. For "
 	"recurring business tasks (collections, supplier follow-up, customer reviews, leave planning), "
 	"call list_playbooks and follow the matching playbook's company rules. " + RETRY_HINT
 )

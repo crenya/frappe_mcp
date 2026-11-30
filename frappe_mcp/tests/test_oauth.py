@@ -570,7 +570,10 @@ class TestOAuthEndToEnd(FrappeTestCase):
 
 		res = self._mcp({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, token=token["access_token"])
 		self.assertEqual(res.status_code, 200)
-		self.assertEqual(len(res.json["result"]["tools"]), len(TOOLS))
+		from frappe_mcp.tools import available_tools
+
+		frappe.set_user("Administrator")
+		self.assertEqual(len(res.json["result"]["tools"]), len(available_tools()))
 
 		res = self._mcp(
 			{

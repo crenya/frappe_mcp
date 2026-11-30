@@ -20,11 +20,13 @@ class TestActions(FrappeTestCase):
 		frappe.set_user("Administrator")
 		self.addCleanup(frappe.set_user, "Administrator")
 		settings = frappe.get_doc("MCP Settings")
-		orig = (settings.allow_write, settings.blocked_methods)
-		self.addCleanup(self._settings, allow_write=orig[0], blocked_methods=orig[1])
+		orig = (settings.allow_write, settings.blocked_methods, settings.allow_run_action)
+		self.addCleanup(
+			self._settings, allow_write=orig[0], blocked_methods=orig[1], allow_run_action=orig[2]
+		)
 		# the test fixtures live in frappe_mcp.*, which the defaults block
 		methods = [m for m in DEFAULT_BLOCKED_METHODS if m != "frappe_mcp.*"]
-		self._settings(allow_write=1, blocked_methods="\n".join(methods))
+		self._settings(allow_write=1, blocked_methods="\n".join(methods), allow_run_action=1)
 
 	def _settings(self, **values):
 		frappe.set_user("Administrator")
@@ -679,10 +681,12 @@ class TestActionSave(FrappeTestCase):
 		frappe.set_user("Administrator")
 		self.addCleanup(frappe.set_user, "Administrator")
 		settings = frappe.get_doc("MCP Settings")
-		orig = (settings.allow_write, settings.blocked_methods)
-		self.addCleanup(self._settings, allow_write=orig[0], blocked_methods=orig[1])
+		orig = (settings.allow_write, settings.blocked_methods, settings.allow_run_action)
+		self.addCleanup(
+			self._settings, allow_write=orig[0], blocked_methods=orig[1], allow_run_action=orig[2]
+		)
 		methods = [m for m in DEFAULT_BLOCKED_METHODS if m != "frappe_mcp.*"]
-		self._settings(allow_write=1, blocked_methods="\n".join(methods))
+		self._settings(allow_write=1, blocked_methods="\n".join(methods), allow_run_action=1)
 
 	def _settings(self, **values):
 		frappe.set_user("Administrator")

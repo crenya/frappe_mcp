@@ -445,7 +445,9 @@ class TestWriteTools(FrappeTestCase):
 	def test_tools_list_annotations(self):
 		tools = api._dispatch(frappe.get_doc("MCP Settings"), "Administrator", 1, "tools/list", {})
 		tools = {t["name"]: t for t in tools["result"]["tools"]}
-		self.assertEqual(set(tools), set(TOOLS))
+		from frappe_mcp.tools import available_tools
+
+		self.assertEqual(set(tools), set(available_tools()))
 		for name in WRITE_TOOLS:
 			ann = tools[name]["annotations"]
 			self.assertIs(ann["readOnlyHint"], False, name)

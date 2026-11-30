@@ -577,8 +577,8 @@ def check_write_blocked(doctype) -> None:
 	if _key(doctype) in {_key(dt) for dt in ADMIN_READ_ONLY_DOCTYPES}:
 		raise ToolError(
 			_(
-				"Role permissions are changed with the Role Permissions Manager: run_action "
-				"frappe.core.page.permission_manager.permission_manager.add / update / remove"
+				"Role permissions are changed with set_role_permission (the Role Permissions Manager), "
+				"not by writing Custom DocPerm"
 			)
 		)
 	if is_write_blocked(doctype):

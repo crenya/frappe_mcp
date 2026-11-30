@@ -55,7 +55,9 @@ INSTRUCTIONS = (
 	"to total them by item, item group or brand. When a user asks how to do something, call how_to "
 	"for the DocType and answer with this site's links, required fields and approvals. For "
 	"recurring business tasks (collections, supplier follow-up, customer reviews, leave planning), "
-	"call list_playbooks and follow the matching playbook's company rules. " + RETRY_HINT
+	"call list_playbooks and follow the matching playbook's company rules. To turn one document into "
+	"the next (order to invoice, invoice to payment) use make_document; for a document's own buttons, "
+	"press_button. " + RETRY_HINT
 )
 
 

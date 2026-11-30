@@ -361,7 +361,13 @@ class TestMCPEndpoint(FrappeTestCase):
 
 	def test_retry_hint_in_write_descriptions(self):
 		tools = {t["name"]: t for t in _json(_rpc("tools/list"))["result"]["tools"]}
-		for name in ("create_document", "run_action", "submit_document", "cancel_document"):
+		for name in (
+			"create_document",
+			"make_document",
+			"press_button",
+			"submit_document",
+			"cancel_document",
+		):
 			self.assertIn(api.RETRY_HINT, tools[name]["description"], name)
 		instructions = _json(_rpc("initialize", {"protocolVersion": "2025-06-18"}))["result"]["instructions"]
 		self.assertIn(api.RETRY_HINT, instructions)

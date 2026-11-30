@@ -28,6 +28,7 @@ from frappe_mcp.guards import (
 	check_doctype,
 	check_document_references,
 	check_result_size,
+	check_write_access,
 	check_write_blocked,
 	is_blocked,
 	is_method_blocked,
@@ -158,7 +159,8 @@ def list_actions(*, doctype):
 		if fn is not None:
 			actions.append(_action(name, "document", name, fn))
 
-	return jsonable({"doctype": meta.name, "actions": actions})
+	conversions = [{"to_doctype": t} for t in sorted(_conversions(meta))]
+	return jsonable({"doctype": meta.name, "actions": actions, "conversions": conversions})
 
 
 # ---------------------------------------------------------------- execution
@@ -311,6 +313,33 @@ def _save_new(doc, values, logged_args):
 
 
 def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=None, save=False, values=None):
+	return _run_action(
+		"run_action",
+		method=method,
+		doctype=doctype,
+		name=name,
+		doc_method=doc_method,
+		args=args,
+		save=save,
+		values=values,
+	)
+
+
+def _run_action(
+	tool,
+	*,
+	method=None,
+	doctype=None,
+	name=None,
+	doc_method=None,
+	args=None,
+	save=False,
+	values=None,
+	expect=None,
+):
+	"""The shared body of run_action, make_document, press_button and set_role_permission: one set of
+	checks, one audit row per attempt, drafts saved with the caller's permissions. `expect`: the
+	DocType the action must return (make_document)."""
 	module_form = method is not None
 	document_form = doctype is not None or name is not None or doc_method is not None
 	audit_method = {"value": method if module_form else doc_method}
@@ -339,6 +368,12 @@ def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=No
 			source, result = None, _call_module(method, clean_args)
 		else:
 			source, result = _call_document(doctype, name, doc_method, clean_args, audit_method)
+		if expect and getattr(result, "doctype", None) != expect:
+			raise ToolError(
+				_("The conversion returned {0}, not {1}").format(
+					getattr(result, "doctype", type(result).__name__), expect
+				)
+			)
 		# convert / save the result with the caller's permissions, not the action's
 		frappe.flags.ignore_permissions = prior_ignore_permissions
 		comments = [(source, f"Ran {doc_method}")] if source is not None else []
@@ -361,7 +396,7 @@ def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=No
 
 	try:
 		return _run(
-			"run_action",
+			tool,
 			call_args,
 			work,
 			method=lambda: audit_method["value"],
@@ -372,16 +407,144 @@ def run_action(*, method=None, doctype=None, name=None, doc_method=None, args=No
 		frappe.flags.ignore_permissions = prior_ignore_permissions
 
 
+# ---------------------------------------------------------------- specific actions
+
+# conversions that live in the target's module instead of the source's, called with (dt, dn),
+# and the source DocTypes they accept
+CROSS_MAPPERS = {
+	"Payment Entry": (
+		"erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry",
+		{
+			"Sales Invoice",
+			"Purchase Invoice",
+			"Sales Order",
+			"Purchase Order",
+			"Expense Claim",
+			"Employee Advance",
+			"Dunning",
+		},
+	),
+}
+
+
+def _doctype_from_function(fn_name):
+	"""make_sales_invoice -> 'Sales Invoice' when that DocType exists."""
+	if not fn_name.startswith(("make_", "get_")):
+		return None
+	target = fn_name.split("_", 1)[1].replace("_", " ")
+	# the stored name, with its own capitals ("Request for Quotation", not "Request For Quotation")
+	return frappe.db.get_value("DocType", {"name": target}, "name")
+
+
+def _conversions(meta):
+	"""{target DocType: dotted mapper} for the documents this DocType's records can be turned into."""
+	out = {}
+	module = _controller_module(meta)
+	whitelisted = _whitelisted()
+	if module is not None:
+		for fn_name, fn in sorted(vars(module).items()):
+			if not inspect.isfunction(fn) or fn.__module__ != module.__name__ or fn not in whitelisted:
+				continue
+			target = _doctype_from_function(fn_name)
+			params = list(inspect.signature(fn).parameters)
+			dotted = f"{module.__name__}.{fn_name}"
+			if target and target != meta.name and "source_name" in params and not is_method_blocked(dotted):
+				out[target] = dotted
+	for target, (dotted, sources) in CROSS_MAPPERS.items():
+		if (
+			meta.name not in sources
+			or target in out
+			or not frappe.db.exists("DocType", target)
+			or is_method_blocked(dotted)
+		):
+			continue
+		try:
+			fn = frappe.get_attr(dotted)
+		except Exception:
+			continue
+		if {"dt", "dn"} <= set(inspect.signature(fn).parameters):
+			out[target] = dotted
+	return out
+
+
+def make_document(*, from_doctype, from_name, to_doctype, values=None, save=True):
+	check_write_access()  # say so first, before looking anything up
+	meta = check_doctype(from_doctype, "read")
+	_load(meta, from_name, "read")  # the caller must be able to read the source document
+	conversions = _conversions(meta)
+	dotted = conversions.get(to_doctype)
+	if not dotted:
+		raise ToolError(
+			_("{0} cannot be turned into {1} here. It can become: {2}").format(
+				meta.name, to_doctype, ", ".join(sorted(conversions)) or _("nothing")
+			)
+		)
+	params = set(inspect.signature(frappe.get_attr(dotted)).parameters)
+	args = {"source_name": from_name} if "source_name" in params else {"dt": meta.name, "dn": from_name}
+	return _run_action("make_document", method=dotted, args=args, save=save, values=values, expect=to_doctype)
+
+
+def press_button(*, doctype, name, button, args=None):
+	return _run_action("press_button", doctype=doctype, name=name, doc_method=button, args=args)
+
+
+_PM = "frappe.core.page.permission_manager.permission_manager."
+
+
+def get_role_permissions(*, doctype=None, role=None):
+	if not doctype and not role:
+		raise ToolError(_("Pass doctype or role"))
+	result = _call_module(
+		_PM + "get_permissions", {k: v for k, v in {"doctype": doctype, "role": role}.items() if v}
+	)
+	return jsonable({"permissions": _convert(result)})
+
+
+def set_role_permission(*, action, doctype, role, permlevel=0, right=None, value=None):
+	if action == "add":
+		method, args = _PM + "add", {"parent": doctype, "role": role, "permlevel": permlevel}
+	elif action == "update":
+		if right not in PERMISSION_RIGHTS or value not in (0, 1):
+			raise ToolError(
+				_("update needs right (one of {0}) and value 0 or 1").format(", ".join(PERMISSION_RIGHTS))
+			)
+		method = _PM + "update"
+		args = {"doctype": doctype, "role": role, "permlevel": permlevel, "ptype": right, "value": value}
+	elif action == "remove":
+		method, args = _PM + "remove", {"doctype": doctype, "role": role, "permlevel": permlevel}
+	else:
+		raise ToolError(_("action must be add, update or remove"))
+	return _run_action("set_role_permission", method=method, args=args)
+
+
+PERMISSION_RIGHTS = (
+	"read",
+	"write",
+	"create",
+	"delete",
+	"submit",
+	"cancel",
+	"amend",
+	"report",
+	"export",
+	"import",
+	"print",
+	"email",
+	"share",
+	"select",
+)
+
+
 # ---------------------------------------------------------------- registry
 
 ACTION_TOOLS = {
 	"list_actions": {
 		"func": list_actions,
 		"description": (
-			"List the UI actions (buttons such as 'Make Sales Invoice') available for a DocType: "
-			"whitelisted functions of its controller module (kind 'module', run with run_action "
-			"method=<method>) and whitelisted methods of its documents (kind 'document', run with "
-			"run_action doctype + name + doc_method=<method>). Changes nothing."
+			"List what can be done with a DocType's documents: conversions (the documents one can be "
+			"turned into, e.g. Sales Order -> Sales Invoice: use make_document) and buttons (whitelisted "
+			"methods of a document, kind 'document': use press_button). Kind 'module' functions need "
+			"run_action, which the site may have switched off. Changes nothing."
 		),
 		"inputSchema": schema(
 			{"doctype": {"type": "string", "description": "Exact DocType name, e.g. 'Sales Order'"}},
@@ -389,10 +552,95 @@ ACTION_TOOLS = {
 		),
 		"annotations": READ_ANNOTATIONS,
 	},
+	"make_document": {
+		"func": make_document,
+		"title": "Make Document",
+		"description": (
+			"Turn one document into the next one in its flow, the way the form's Create button does: "
+			"Quotation -> Sales Order, Sales Order -> Delivery Note or Sales Invoice, Purchase Order -> "
+			"Purchase Receipt or Purchase Invoice, an invoice -> Payment Entry, Material Request -> Purchase "
+			"Order, and whatever else list_actions shows under conversions. Lines, quantities and links "
+			"carry over. Saved as a draft (save false only previews it); values changes fields first, e.g. "
+			"bill_no on a Purchase Invoice. " + RETRY_HINT
+		),
+		"inputSchema": schema(
+			{
+				"from_doctype": {"type": "string", "description": "The source DocType, e.g. 'Sales Order'"},
+				"from_name": {"type": "string", "description": "The source document's name"},
+				"to_doctype": {"type": "string", "description": "The DocType to make, e.g. 'Sales Invoice'"},
+				"values": {
+					"type": "object",
+					"description": "Fields to set on the new document before saving",
+				},
+				"save": {
+					"type": "boolean",
+					"description": "Save as a draft (default true); false returns a preview",
+				},
+			},
+			["from_doctype", "from_name", "to_doctype"],
+		),
+		"annotations": WRITE_ANNOTATIONS,
+	},
+	"press_button": {
+		"func": press_button,
+		"title": "Press Button",
+		"description": (
+			"Press one of a document's own buttons, i.e. run a whitelisted method of that document as "
+			"you (see list_actions, kind 'document'), e.g. Payroll Entry 'fill_employee_details' or "
+			"Document Naming Settings 'update_series'. Returns {result, messages}. " + RETRY_HINT
+		),
+		"inputSchema": schema(
+			{
+				"doctype": {"type": "string", "description": "Exact DocType name"},
+				"name": {
+					"type": "string",
+					"description": "Exact document name (the DocType's name for a settings page)",
+				},
+				"button": {"type": "string", "description": "The document method, as list_actions names it"},
+				"args": {"type": "object", "description": "Arguments the method takes, if any"},
+			},
+			["doctype", "name", "button"],
+		),
+		"annotations": WRITE_ANNOTATIONS,
+	},
+	"get_role_permissions": {
+		"func": get_role_permissions,
+		"title": "Get Role Permissions",
+		"description": (
+			"Administration (MCP Settings > Administration Roles): the role permission rules of a DocType "
+			"or a role, as the Role Permissions Manager shows them. Changes nothing."
+		),
+		"inputSchema": schema({"doctype": {"type": "string"}, "role": {"type": "string"}}),
+		"annotations": READ_ANNOTATIONS,
+	},
+	"set_role_permission": {
+		"func": set_role_permission,
+		"title": "Set Role Permission",
+		"description": (
+			"Administration (MCP Settings > Administration Roles): add a role to a DocType's permissions "
+			"(action add), switch one right on or off (action update, with right and value 1 or 0), or "
+			"remove the role's rule (action remove), through the Role Permissions Manager. Show the change "
+			"to the user first."
+		),
+		"inputSchema": schema(
+			{
+				"action": {"enum": ["add", "update", "remove"]},
+				"doctype": {"type": "string"},
+				"role": {"type": "string"},
+				"permlevel": {"type": "integer", "minimum": 0, "maximum": 9},
+				"right": {"enum": list(PERMISSION_RIGHTS)},
+				"value": {"type": "integer", "enum": [0, 1]},
+			},
+			["action", "doctype", "role"],
+		),
+		"annotations": WRITE_ANNOTATIONS,
+	},
 	"run_action": {
+		"setting": "allow_run_action",
 		"func": run_action,
 		"description": (
-			"Run a whitelisted Frappe function as you, like pressing a button in the UI. Either "
+			"Advanced (offered only when MCP Settings > Allow Generic Actions is on): run any whitelisted "
+			"Frappe function as you. Prefer make_document and press_button. Either "
 			"method (dotted path, e.g. 'erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice') "
 			"or doctype + name + doc_method (a whitelisted method of that document), plus args. "
 			"Returns {result, messages}: the function's result and the messages it showed. "

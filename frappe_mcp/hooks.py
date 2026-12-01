@@ -1,5 +1,5 @@
 app_name = "frappe_mcp"
-app_title = "Frappe MCP"
+app_title = "crenyaMCP"  # also the name at the top of the v16 desk rail
 app_publisher = "sammish"
 app_description = "MCP connector so AI assistants (any MCP client) can read and act in Frappe / ERPNext with each user's own permissions"
 app_email = "sammish.thundiyil@gmail.com"
@@ -13,12 +13,18 @@ app_license = "mit"
 # Each item in the list will be shown as an app in the apps page
 app_logo_url = "/assets/frappe_mcp/images/crenyamcp.svg"
 
+import frappe as _frappe  # noqa: E402
+
+# Frappe 16 has its own desk sidebar for the app (frappe_mcp/frappe_mcp/sidebar, dock, desktop_icon);
+# Frappe 15 has no /desk and ignores those files, so it keeps opening MCP Settings.
+_DESK_ROUTE = "/desk/crenyamcp" if int(_frappe.__version__.split(".")[0]) >= 16 else "/app/mcp-settings"
+
 add_to_apps_screen = [
 	{
 		"name": "frappe_mcp",
 		"logo": "/assets/frappe_mcp/images/crenyamcp.svg",
 		"title": "crenyaMCP",
-		"route": "/app/mcp-settings",
+		"route": _DESK_ROUTE,
 		"has_permission": "frappe_mcp.apps_screen.has_app_permission",
 	}
 ]

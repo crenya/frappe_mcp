@@ -13,11 +13,12 @@ app_license = "mit"
 # Each item in the list will be shown as an app in the apps page
 app_logo_url = "/assets/frappe_mcp/images/crenyamcp.svg"
 
-import frappe as _frappe
+from importlib.util import find_spec as _find_spec
 
-# Frappe 16 has its own desk sidebar for the app (frappe_mcp/frappe_mcp/sidebar, dock, desktop_icon);
-# Frappe 15 has no /desk and ignores those files, so it keeps opening MCP Settings.
-_DESK_ROUTE = "/desk/crenyamcp" if int(_frappe.__version__.split(".")[0]) >= 16 else "/app/mcp-settings"
+# Frappe 16.5x and later import the app's desk sidebar (frappe_mcp/frappe_mcp/sidebar, dock, desktop_icon)
+# and route /desk/crenyamcp to it. Frappe 15 and earlier v16 builds have no Dock DocType, ignore those
+# files and would answer "Page crenyamcp not found", so they keep opening MCP Settings.
+_DESK_ROUTE = "/desk/crenyamcp" if _find_spec("frappe.desk.doctype.dock") is not None else "/app/mcp-settings"
 
 add_to_apps_screen = [
 	{

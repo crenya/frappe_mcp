@@ -227,6 +227,8 @@ class TestMCPEndpoint(FrappeTestCase):
 			# only save_agent_report reaches outside the site (it emails the report)
 			self.assertIs(tool["annotations"]["openWorldHint"], tool["name"] == "save_agent_report")
 			self.assertTrue(tool["annotations"]["title"])
+			for path in _untyped(tool["inputSchema"]):
+				self.fail(f"{tool['name']}: parameter {path} has no type")
 
 	def test_tools_call_success(self):
 		frappe.get_doc({"doctype": "ToDo", "description": "_mcp api todo"}).insert()
@@ -476,3 +478,20 @@ class TestStatelessProtocol(FrappeTestCase):
 		result = _json(_rpc("initialize", {"protocolVersion": self.V}))["result"]
 		self.assertEqual(result["protocolVersion"], "2025-11-25")  # a handshake only negotiates 2025 versions
 		self.assertNotIn("cacheScope", _json(_rpc("tools/list"))["result"])
+
+
+def _untyped(node, path=""):
+	"""Schema paths without a "type" (connector directories reject them), e.g. an enum on its own."""
+	if not isinstance(node, dict):
+		return []
+	found = []
+	if path and "type" not in node and not any(k in node for k in ("anyOf", "oneOf", "allOf", "$ref")):
+		found.append(path)
+	for key, child in (node.get("properties") or {}).items():
+		found += _untyped(child, f"{path}.{key}" if path else key)
+	if isinstance(node.get("items"), dict):
+		found += _untyped(node["items"], path + "[]")
+	for key in ("anyOf", "oneOf", "allOf"):
+		for i, child in enumerate(node.get(key) or []):
+			found += _untyped(child, f"{path}<{key}{i}>")
+	return found

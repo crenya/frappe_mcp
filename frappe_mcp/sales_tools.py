@@ -402,7 +402,7 @@ SALES_TOOLS = {
 			"Open opportunities by sales stage (count, amount, probability-weighted amount), those past "
 			"their expected closing date, those idle for stale_days, plus open leads by source and leads "
 			"not yet contacted. Covers ERPNext (opportunities, leads) and the Frappe CRM app (crm_deals, "
-			"crm_leads, with SLA failures) when installed. Use for pipeline reviews and CRM follow-up. "
+			"crm_leads, with SLA failures) when installed. "
 			"company applies to ERPNext only."
 		),
 		"inputSchema": schema(

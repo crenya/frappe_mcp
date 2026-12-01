@@ -84,7 +84,7 @@ AGENT_TASK_TOOLS = {
 		"title": "Get Agent Task",
 		"description": (
 			"For a scheduled agent configured in ERPNext (MCP Agent): returns its task (a playbook with "
-			"arguments filled in) and the rules for an unattended run. Follow it, then call save_agent_report."
+			"arguments filled in) and the rules for an unattended run."
 		),
 		"inputSchema": schema({"agent": {"type": "string", "description": "MCP Agent name"}}, ["agent"]),
 	},
@@ -99,7 +99,7 @@ AGENT_TASK_TOOLS = {
 		"title": "Save Agent Report",
 		"description": (
 			"Store the final Markdown report of a scheduled agent run (MCP Agent Run) and email it to the "
-			"agent's recipients. Call once at the end of the run."
+			"agent's recipients."
 		),
 		"inputSchema": schema(
 			{

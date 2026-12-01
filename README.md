@@ -1,6 +1,6 @@
 # crenyaMCP for Frappe and ERPNext (frappe_mcp)
 
-Version 0.12.3 · Frappe v15 and v16 · MIT
+Version 0.12.4 · Frappe v15 and v16 · MIT
 
 An [MCP](https://modelcontextprotocol.io) server for Frappe and ERPNext. Each person signs in with their own ERPNext login and works as themselves, so roles, user permissions and field permissions apply exactly as in the desk. The site's administrator decides what is allowed in **MCP Settings**.
 

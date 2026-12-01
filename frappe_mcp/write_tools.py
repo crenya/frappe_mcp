@@ -29,7 +29,7 @@ from frappe_mcp.guards import (
 	stripped_document,
 	to_tool_error,
 )
-from frappe_mcp.utils import RETRY_HINT, jsonable, schema
+from frappe_mcp.utils import jsonable, schema
 
 SAVEPOINT = "frappe_mcp_write"
 CHILD_TABLE_MODES = ("replace", "append")
@@ -434,7 +434,7 @@ _NAME = {"type": "string", "description": "Exact document name (ID)"}
 _VALUES = {
 	"type": "object",
 	"description": (
-		"Field values by fieldname (see describe_doctype). Child tables are lists of row objects, "
+		"Field values by fieldname. Child tables are lists of row objects, "
 		'e.g. {"items": [{"item_code": "X", "qty": 1}]}.'
 	),
 }
@@ -452,8 +452,7 @@ WRITE_TOOLS = {
 	"create_document": {
 		"func": create_document,
 		"description": (
-			"Create a new document (saved as draft for submittable DocTypes). Use "
-			"get_new_document_defaults and describe_doctype to find required fields. " + RETRY_HINT
+			"Create a new document (saved as draft for submittable DocTypes)."
 		),
 		"inputSchema": schema({"doctype": _DOCTYPE, "values": _VALUES}, ["doctype", "values"]),
 		"annotations": WRITE_ANNOTATIONS,
@@ -463,8 +462,8 @@ WRITE_TOOLS = {
 		"description": (
 			"Change fields of an existing document and save it. Submitted documents accept only "
 			"'allow on submit' fields. Child tables are replaced by the given rows (rows that carry an "
-			"existing row 'name' are updated in place) unless child_tables_mode is 'append'. Pass "
-			"values.modified from get_document to refuse the change if someone edited it meanwhile."
+			"existing row 'name' are updated in place) unless child_tables_mode is 'append'. With "
+			"values.modified, the change is refused if the document was edited after that time."
 		),
 		"inputSchema": schema(
 			{
@@ -479,28 +478,27 @@ WRITE_TOOLS = {
 	},
 	"submit_document": {
 		"func": submit_document,
-		"description": "Submit a draft document (docstatus 0 -> 1), e.g. post a Journal Entry. " + RETRY_HINT,
+		"description": "Submit a draft document (docstatus 0 -> 1), e.g. post a Journal Entry.",
 		"inputSchema": schema({"doctype": _DOCTYPE, "name": _NAME}, ["doctype", "name"]),
 		"annotations": WRITE_ANNOTATIONS,
 	},
 	"cancel_document": {
 		"func": cancel_document,
-		"description": "Cancel a submitted document (docstatus 1 -> 2). " + RETRY_HINT,
+		"description": "Cancel a submitted document (docstatus 1 -> 2).",
 		"inputSchema": schema({"doctype": _DOCTYPE, "name": _NAME}, ["doctype", "name"]),
 		"annotations": WRITE_ANNOTATIONS,
 	},
 	"amend_document": {
 		"func": amend_document,
 		"description": (
-			"Create an amended draft copy (<name>-1) of a cancelled document, optionally changing values. "
-			+ RETRY_HINT
+			"Create an amended draft copy (<name>-1) of a cancelled document, optionally changing values."
 		),
 		"inputSchema": schema({"doctype": _DOCTYPE, "name": _NAME, "values": _VALUES}, ["doctype", "name"]),
 		"annotations": WRITE_ANNOTATIONS,
 	},
 	"delete_document": {
 		"func": delete_document,
-		"description": "Delete a draft or cancelled document (submitted documents must be cancelled first).",
+		"description": "Delete a draft or cancelled document; submitted documents cannot be deleted.",
 		"inputSchema": schema({"doctype": _DOCTYPE, "name": _NAME}, ["doctype", "name"]),
 		"annotations": WRITE_ANNOTATIONS,
 	},

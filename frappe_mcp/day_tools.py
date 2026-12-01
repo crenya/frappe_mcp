@@ -740,8 +740,8 @@ DAY_TOOLS = {
 			"structure, holiday lists ending), support tickets past SLA or unassigned or assigned to them, "
 			"late purchase orders and sales deliveries, stock to reorder, draft bills with lines missing an "
 			"item, drafts left unfinished and unreconciled bank transactions. Items come most urgent first, "
-			"each with a ready follow-up prompt and fix buttons (actions: {label, do} to ask you to do a "
-			"step, {label, open} to open a page on the site). Call this first when the user asks what is pending or opens a new chat."
+			"each with a ready follow-up prompt and fix buttons (actions: {label, do} for a step to carry "
+			"out, {label, open} to open a page on the site)."
 		),
 		"inputSchema": schema(
 			{

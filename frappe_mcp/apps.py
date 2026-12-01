@@ -411,8 +411,7 @@ APP_MAP_TOOLS = {
 			"with its modules, how many DocTypes the user can read and any tools it adds. With app (e.g. "
 			"'hrms', 'crm', 'lending' or a custom app's name): its DocTypes by module with approximate "
 			"record counts, submittable flag and status values, its reports, active workflows with their "
-			"states, and a guide to how the app works. Use it before working with an app you have not "
-			"used in this conversation, instead of guessing DocType names."
+			"states, and a guide to how the app works."
 		),
 		"inputSchema": schema(
 			{

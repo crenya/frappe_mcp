@@ -483,10 +483,9 @@ MASTER_TOOLS = {
 		"title": "Match Masters",
 		"requires": ["Item"],
 		"description": (
-			"Before entering a bill, invoice or order from a file: check in one call whether its supplier or "
+			"Check in one call whether a bill, invoice or order's supplier or "
 			"customer and each line's item already exist (by tax ID, name, item code, supplier part number, "
-			"customer item code or barcode). Each comes back found, similar (candidates to confirm with the "
-			"user) or missing (set up with master_setup_options, then create with the user's approval)."
+			"customer item code or barcode). Each comes back found, similar (with candidates) or missing."
 		),
 		"inputSchema": schema(
 			{
@@ -513,8 +512,8 @@ MASTER_TOOLS = {
 			"What this site needs to create an Item, Supplier or Customer properly: mandatory fields, naming "
 			"rule, groups, units, warehouses, item tax templates, and the tax rules of the company's country "
 			"(GSTIN and HSN in India, VAT number in Saudi Arabia, TRN in the UAE, ...). For an Item, how to "
-			"tell stock, service and fixed-asset items apart, the expense accounts to offer for a service item "
-			"(ask the user; do not rely on the default) and the asset categories for an asset. Read only."
+			"tell stock, service and fixed-asset items apart, the expense accounts available for a service "
+			"item and the asset categories for an asset. Read only."
 		),
 		"inputSchema": schema(
 			{

@@ -436,13 +436,13 @@ ATTACHMENT_TOOLS = {
 		"annotations": READ_ANNOTATIONS,
 		"title": "Read Attachment",
 		"description": (
-			"Read a file attached to a document, by file ID from list_attachments: PDF text per page "
+			"Read a file attached to a document, by its File ID: PDF text per page "
 			"(scanned PDFs come back as page images), images (returned as images to look at), XLSX rows, "
-			"CSV and text. Use it to read supplier invoices, customer POs and price lists."
+			"CSV and text, e.g. supplier invoices, customer POs and price lists."
 		),
 		"inputSchema": schema(
 			{
-				"file": {"type": "string", "description": "File ID (name) from list_attachments"},
+				"file": {"type": "string", "description": "File ID (the File record's name)"},
 				"pages": {
 					"type": "string",
 					"description": "PDF pages, e.g. '1' or '2-4'; default the first 30",
@@ -457,9 +457,7 @@ ATTACHMENT_TOOLS = {
 		"annotations": WRITE_ANNOTATIONS,
 		"title": "Attach File",
 		"description": (
-			"Attach a file to a document, sent as base64 (up to 15 MB). Only when you hold the file's "
-			"bytes (for example in a code sandbox, or a client app that passes them); never type or "
-			"guess base64. For a file you can only see, or a large one, use create_upload_link."
+			"Attach a file to a document, sent as base64 (up to 15 MB) in content_base64."
 		),
 		"inputSchema": schema(
 			{

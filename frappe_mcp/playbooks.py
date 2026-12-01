@@ -156,10 +156,10 @@ PLAYBOOK_TOOLS = {
 	"get_playbook": {
 		"func": get_playbook,
 		"annotations": READ_ANNOTATIONS,
-		"description": "Get a playbook's instructions with its arguments filled in, then follow them step by step.",
+		"description": "A saved playbook (the company's written procedure for a recurring task, kept on the site) with its arguments filled in.",
 		"inputSchema": schema(
 			{
-				"name": {"type": "string", "description": "Playbook name from list_playbooks"},
+				"name": {"type": "string", "description": "Playbook name"},
 				"arguments": {"type": "object", "description": "Argument values by name (strings)"},
 			},
 			["name"],

@@ -240,7 +240,7 @@ BUSINESS_TOOLS = {
 		"description": (
 			"Accounts receivable aging: unpaid submitted Sales Invoices grouped by customer and "
 			"currency into buckets by days past due date (not_due, 1_30, 31_60, 61_90, over_90), "
-			"largest overdue first, with totals. Use for collections, AR follow-up and cash forecasts."
+			"largest overdue first, with totals, for collections, AR follow-up and cash forecasts."
 		),
 		"inputSchema": schema(
 			{
@@ -263,7 +263,7 @@ BUSINESS_TOOLS = {
 		"title": "Overdue Purchase Orders",
 		"description": (
 			"Submitted Purchase Orders not fully received whose Required By date has passed, oldest "
-			"first, with days late and a per-supplier summary. Use for supplier follow-up."
+			"first, with days late and a per-supplier summary."
 		),
 		"inputSchema": schema(
 			{

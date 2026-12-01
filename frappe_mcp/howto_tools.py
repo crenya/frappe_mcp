@@ -328,13 +328,12 @@ HOWTO_TOOLS = {
 		"annotations": READ_ANNOTATIONS,
 		"title": "How To",
 		"description": (
-			'When a user asks how to do something ("how do I make an invoice?", "where do I add a '
-			'supplier?", "how is leave approved here?"): the steps for THIS site, for one DocType. Returns '
+			"How to work with one DocType on THIS site (e.g. making an invoice, adding a supplier, how leave "
+			"is approved). Returns "
 			"direct links (new form, list, report view, a given document), the fields this site requires "
 			"including custom ones, the naming series, what must exist first, the active workflow with "
 			"who may approve each step, what the user may do, related reports, and the official guide page "
-			"when one exists. Use the DocType the question is about (find it with describe_app or "
-			"list_doctypes if unsure)."
+			"when one exists."
 		),
 		"inputSchema": schema(
 			{

@@ -1,4 +1,5 @@
 import json
+import re
 from unittest.mock import patch
 
 import frappe
@@ -361,16 +362,19 @@ class TestMCPEndpoint(FrappeTestCase):
 		settings.allow_write = value
 		settings.save()
 
-	def test_retry_hint_in_write_descriptions(self):
-		tools = {t["name"]: t for t in _json(_rpc("tools/list"))["result"]["tools"]}
-		for name in (
-			"create_document",
-			"make_document",
-			"press_button",
-			"submit_document",
-			"cancel_document",
-		):
-			self.assertIn(api.RETRY_HINT, tools[name]["description"], name)
+	def test_descriptions_only_describe_the_tool(self):
+		# Connector directories reject tool descriptions that instruct the model or point to other
+		# tools; that guidance lives in the server instructions instead.
+		tools = _json(_rpc("tools/list"))["result"]["tools"]
+		names = {t["name"] for t in tools}
+		for tool in tools:
+			texts = [tool["description"]] + [
+				p.get("description", "") for p in (tool["inputSchema"].get("properties") or {}).values()
+			]
+			for text in texts:
+				others = {n for n in names - {tool["name"]} if re.search(rf"\b{n}\b", text)}
+				self.assertFalse(others, f"{tool['name']} mentions {others}")
+				self.assertNotIn("before retrying", text, tool["name"])
 		instructions = _json(_rpc("initialize", {"protocolVersion": "2025-06-18"}))["result"]["instructions"]
 		self.assertIn(api.RETRY_HINT, instructions)
 		self.assertIn("search for the document before retrying", api.RETRY_HINT)

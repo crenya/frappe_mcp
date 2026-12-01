@@ -92,11 +92,10 @@ SUMMARY_TOOLS = {
 		},
 		"title": "Morning summary",
 		"description": (
-			"The signed-in user's own morning summary email: what needs them today (the my_day items, with "
+			"The signed-in user's own morning summary email: what needs them today (the day's pending items, with "
 			"links to each record), sent to their email address once a day. action: status (default), on "
 			"(optionally with hour, 0 to 23 in the site's time zone, default 7) or off. It is skipped on days "
-			"with nothing to report. Switching it on needs write access; status and off always work. Use it when the user asks to get a daily summary, a morning email, or "
-			"to stop it."
+			"with nothing to report. Switching it on needs write access; status and off always work."
 		),
 		"inputSchema": schema(
 			{

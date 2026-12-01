@@ -57,7 +57,21 @@ INSTRUCTIONS = (
 	"recurring business tasks (collections, supplier follow-up, customer reviews, leave planning), "
 	"call list_playbooks and follow the matching playbook's company rules. To turn one document into "
 	"the next (order to invoice, invoice to payment) use make_document; for a document's own buttons, "
-	"press_button. " + RETRY_HINT
+	"press_button; list_actions shows which of these a DocType offers. "
+	"Call site_info once at the start of a conversation and use its company, currency and financial "
+	"year as defaults instead of asking. When the user asks what is pending or opens a new chat, start "
+	"with my_day. When the user names something without saying what it is, try global_search first. "
+	"Read a file attached to a document with read_attachment, using a File ID from list_attachments. "
+	"Use attach_file only when you hold the file's bytes; never type or guess base64, and for a file "
+	"you can only see, or a large one, use create_upload_link. Before entering a bill, invoice or order "
+	"from a file, call match_masters; confirm 'similar' candidates with the user, and for 'missing' "
+	"ones call master_setup_options and agree each new record with the user before creating it. For a "
+	"service item, ask the user which expense account it books to. Show a role permission change to "
+	"the user before calling set_role_permission. To refuse an update when someone else edited the "
+	"document, pass values.modified from get_document to update_document. Switch the user's morning "
+	"summary email with morning_summary when they ask for a daily summary or to stop it. For a "
+	"scheduled agent run, follow get_agent_task and finish with one save_agent_report call. "
+	+ RETRY_HINT
 )
 
 

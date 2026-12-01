@@ -125,7 +125,7 @@ SUPPORT_TOOLS = {
 		"description": (
 			"Open helpdesk tickets (Frappe Helpdesk HD Ticket, or ERPNext Issue) by status and priority, "
 			"with SLA breached and at-risk tickets, unassigned tickets, tickets awaiting a first response "
-			"and the oldest open ones. Use for helpdesk triage and support reviews."
+			"and the oldest open ones, for helpdesk triage and support reviews."
 		),
 		"inputSchema": schema(
 			{

@@ -100,11 +100,10 @@ SITE_TOOLS = {
 		"annotations": READ_ANNOTATIONS,
 		"title": "Site Info",
 		"description": (
-			"Call once at the start of a conversation: who the user is (name, language, main roles), which "
+			"Who the user is (name, language, main roles), which "
 			"Frappe apps the site runs with versions (ERPNext, Frappe HR, Frappe CRM, Helpdesk, India "
 			"Compliance, Lending, Healthcare, Education, LMS, ...), the companies the user may read with "
-			"currency, their default company and the current financial year. Use these as defaults instead "
-			"of asking the user."
+			"currency, their default company and the current financial year."
 		),
 		"inputSchema": schema({}),
 	},

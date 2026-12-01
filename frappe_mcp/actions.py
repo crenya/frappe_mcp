@@ -38,7 +38,7 @@ from frappe_mcp.guards import (
 	strip_secrets,
 	stripped_document,
 )
-from frappe_mcp.utils import RETRY_HINT, jsonable, schema
+from frappe_mcp.utils import jsonable, schema
 from frappe_mcp.write_tools import (
 	READ_ANNOTATIONS,
 	WRITE_ANNOTATIONS,
@@ -542,9 +542,9 @@ ACTION_TOOLS = {
 		"func": list_actions,
 		"description": (
 			"List what can be done with a DocType's documents: conversions (the documents one can be "
-			"turned into, e.g. Sales Order -> Sales Invoice: use make_document) and buttons (whitelisted "
-			"methods of a document, kind 'document': use press_button). Kind 'module' functions need "
-			"run_action, which the site may have switched off. Changes nothing."
+			"turned into, e.g. Sales Order -> Sales Invoice) and buttons (whitelisted methods of a "
+			"document, kind 'document'). Kind 'module' functions run only where the site allows generic "
+			"actions. Changes nothing."
 		),
 		"inputSchema": schema(
 			{"doctype": {"type": "string", "description": "Exact DocType name, e.g. 'Sales Order'"}},
@@ -559,9 +559,9 @@ ACTION_TOOLS = {
 			"Turn one document into the next one in its flow, the way the form's Create button does: "
 			"Quotation -> Sales Order, Sales Order -> Delivery Note or Sales Invoice, Purchase Order -> "
 			"Purchase Receipt or Purchase Invoice, an invoice -> Payment Entry, Material Request -> Purchase "
-			"Order, and whatever else list_actions shows under conversions. Lines, quantities and links "
-			"carry over. Saved as a draft (save false only previews it); values changes fields first, e.g. "
-			"bill_no on a Purchase Invoice. " + RETRY_HINT
+			"Order, and the other conversions a DocType offers. Lines, quantities and links carry over. "
+			"Saved as a draft (save false only previews it); values changes fields first, e.g. bill_no on "
+			"a Purchase Invoice."
 		),
 		"inputSchema": schema(
 			{
@@ -586,8 +586,8 @@ ACTION_TOOLS = {
 		"title": "Press Button",
 		"description": (
 			"Press one of a document's own buttons, i.e. run a whitelisted method of that document as "
-			"you (see list_actions, kind 'document'), e.g. Payroll Entry 'fill_employee_details' or "
-			"Document Naming Settings 'update_series'. Returns {result, messages}. " + RETRY_HINT
+			"the signed-in user, e.g. Payroll Entry 'fill_employee_details' or Document Naming Settings "
+			"'update_series'. Returns {result, messages}."
 		),
 		"inputSchema": schema(
 			{
@@ -596,7 +596,7 @@ ACTION_TOOLS = {
 					"type": "string",
 					"description": "Exact document name (the DocType's name for a settings page)",
 				},
-				"button": {"type": "string", "description": "The document method, as list_actions names it"},
+				"button": {"type": "string", "description": "The document's whitelisted method name"},
 				"args": {"type": "object", "description": "Arguments the method takes, if any"},
 			},
 			["doctype", "name", "button"],
@@ -619,8 +619,7 @@ ACTION_TOOLS = {
 		"description": (
 			"Administration (MCP Settings > Administration Roles): add a role to a DocType's permissions "
 			"(action add), switch one right on or off (action update, with right and value 1 or 0), or "
-			"remove the role's rule (action remove), through the Role Permissions Manager. Show the change "
-			"to the user first."
+			"remove the role's rule (action remove), through the Role Permissions Manager."
 		),
 		"inputSchema": schema(
 			{
@@ -640,13 +639,12 @@ ACTION_TOOLS = {
 		"func": run_action,
 		"description": (
 			"Advanced (offered only when MCP Settings > Allow Generic Actions is on): run any whitelisted "
-			"Frappe function as you. Prefer make_document and press_button. Either "
+			"Frappe function as the signed-in user. Either "
 			"method (dotted path, e.g. 'erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice') "
 			"or doctype + name + doc_method (a whitelisted method of that document), plus args. "
 			"Returns {result, messages}: the function's result and the messages it showed. "
 			"Mapper actions (make_sales_invoice, get_payment_entry, ...) return a new unsaved document: "
-			"pass save=true (optionally with values to change fields first) to insert it as a draft; "
-			"create_document refuses the mapper-only fields, so save it here. " + RETRY_HINT
+			"save=true (optionally with values to change fields first) inserts it as a draft."
 		),
 		"inputSchema": schema(
 			{

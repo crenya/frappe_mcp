@@ -626,7 +626,7 @@ _SEARCH_SCHEMA = {"type": "string", "description": "Case-insensitive substring o
 _MODULE_SCHEMA = {"type": "string", "description": "Exact module name"}
 _APP_SCHEMA = {
 	"type": "string",
-	"description": "Installed app name, e.g. 'hrms' or a custom app (see describe_app)",
+	"description": "Installed app name, e.g. 'hrms' or a custom app",
 }
 _DOCTYPE_SCHEMA = {"type": "string", "description": "DocType name, e.g. 'Sales Invoice'"}
 
@@ -635,7 +635,7 @@ TOOLS = {
 	"list_doctypes": {
 		"func": list_doctypes,
 		"annotations": READ_ANNOTATIONS,
-		"description": "List DocTypes (record types) you can read. Use to discover what data exists.",
+		"description": "List the DocTypes (record types) the user can read.",
 		"inputSchema": schema({"search": _SEARCH_SCHEMA, "module": _MODULE_SCHEMA, "app": _APP_SCHEMA}),
 	},
 	"describe_doctype": {
@@ -649,7 +649,7 @@ TOOLS = {
 		"annotations": READ_ANNOTATIONS,
 		"description": (
 			"Search records of a DocType with optional filters, fields, ordering and paging. "
-			"Fields must be plain fieldnames of the DocType (see describe_doctype)."
+			"Fields must be plain fieldnames of the DocType."
 		),
 		"inputSchema": schema(
 			{

@@ -250,8 +250,7 @@ STOCK_TOOLS = {
 			"What to reorder, per item and warehouse: lines whose projected stock is below the item's "
 			"reorder level (suggested qty as ERPNext's auto re-order would), negative, or, with cover_days, "
 			"below that many days of average usage over lookback_days. Shows days of cover, lead time, "
-			"material request type and estimated value; most urgent first. Use before raising Material "
-			"Requests."
+			"material request type and estimated value; most urgent first."
 		),
 		"inputSchema": schema(
 			{

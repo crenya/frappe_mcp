@@ -490,7 +490,7 @@ MASTER_TOOLS = {
 		),
 		"inputSchema": schema(
 			{
-				"party_type": {"enum": ["Supplier", "Customer"]},
+				"party_type": {"type": "string", "enum": ["Supplier", "Customer"]},
 				"party": {
 					"type": "object",
 					"description": "{name, tax_id} as printed on the document (tax_id: VAT / GSTIN / TRN)",
@@ -518,9 +518,10 @@ MASTER_TOOLS = {
 		),
 		"inputSchema": schema(
 			{
-				"doctype": {"enum": ["Item", "Supplier", "Customer"]},
+				"doctype": {"type": "string", "enum": ["Item", "Supplier", "Customer"]},
 				"company": {"type": "string"},
 				"kind": {
+					"type": "string",
 					"enum": ["stock", "service", "asset"],
 					"description": "Item only: limit to one kind",
 				},

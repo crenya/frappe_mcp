@@ -698,7 +698,7 @@ TOOLS = {
 					"items": {
 						"type": "object",
 						"properties": {
-							"function": {"enum": list(AGGREGATE_FUNCTIONS)},
+							"function": {"type": "string", "enum": list(AGGREGATE_FUNCTIONS)},
 							"field": {"type": "string"},
 						},
 						"required": ["function", "field"],
@@ -707,6 +707,7 @@ TOOLS = {
 				},
 				"group_by": {"type": "string"},
 				"period": {
+					"type": "string",
 					"enum": list(PERIODS),
 					"description": "With a date group_by: fold the rows into days, weeks, months, quarters or years",
 				},

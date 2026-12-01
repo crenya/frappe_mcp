@@ -624,11 +624,11 @@ ACTION_TOOLS = {
 		),
 		"inputSchema": schema(
 			{
-				"action": {"enum": ["add", "update", "remove"]},
+				"action": {"type": "string", "enum": ["add", "update", "remove"]},
 				"doctype": {"type": "string"},
 				"role": {"type": "string"},
 				"permlevel": {"type": "integer", "minimum": 0, "maximum": 9},
-				"right": {"enum": list(PERMISSION_RIGHTS)},
+				"right": {"type": "string", "enum": list(PERMISSION_RIGHTS)},
 				"value": {"type": "integer", "enum": [0, 1]},
 			},
 			["action", "doctype", "role"],

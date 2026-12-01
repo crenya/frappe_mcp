@@ -2,7 +2,7 @@
  "autoname": "hash",
  "track_changes": 0,
  "in_create": 1,
- "read_only": 1,
+ "read_only": 0,
  "title_field": "agent",
  "permissions": [
   {
@@ -69,7 +69,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-28 12:00:00.000000",
- "modified": "2026-10-28 12:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "creation",
  "sort_order": "DESC",

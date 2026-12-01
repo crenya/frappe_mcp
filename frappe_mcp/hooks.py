@@ -13,7 +13,7 @@ app_license = "mit"
 # Each item in the list will be shown as an app in the apps page
 app_logo_url = "/assets/frappe_mcp/images/crenyamcp.svg"
 
-import frappe as _frappe  # noqa: E402
+import frappe as _frappe
 
 # Frappe 16 has its own desk sidebar for the app (frappe_mcp/frappe_mcp/sidebar, dock, desktop_icon);
 # Frappe 15 has no /desk and ignores those files, so it keeps opening MCP Settings.

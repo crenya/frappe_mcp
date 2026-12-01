@@ -200,9 +200,38 @@ class TestMorningSummary(FrappeTestCase):
 			digests.send(digest)
 		sendmail.assert_called_once()
 
+	def _write_settings(self, allow_write, roles):
+		settings = frappe._dict(
+			allow_write=allow_write, write_allowed_roles=[frappe._dict(role=r) for r in roles]
+		)
+		p = patch("frappe_mcp.guards.get_settings", lambda: settings)
+		p.start()
+		self.addCleanup(p.stop)
+
+	def test_switching_on_needs_write_access(self):
+		from frappe_mcp.guards import ToolError
+		from frappe_mcp.tools import call_tool
+
+		user = "mcp_morning_ro@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc({"doctype": "User", "email": user, "first_name": "Viewer", "send_welcome_email": 0}).insert(
+				ignore_permissions=True
+			)
+		frappe.set_user(user)
+		self._write_settings(1, ["System Manager"])
+		with self.assertRaises(ToolError):
+			call_tool("morning_summary", {"action": "on"})
+		self.assertFalse(frappe.db.exists("MCP Digest", {"run_as": user}))
+		self.assertFalse(call_tool("morning_summary", {})["on"])  # status still answers
+		self.assertFalse(call_tool("morning_summary", {"action": "off"})["on"])  # off still works
+		self._write_settings(0, [])
+		with self.assertRaises(ToolError):
+			call_tool("morning_summary", {"action": "on"})
+
 	def test_tool_switches_own_summary(self):
 		from frappe_mcp.tools import call_tool
 
+		self._write_settings(1, [])
 		user = "mcp_morning@example.com"
 		if not frappe.db.exists("User", user):
 			frappe.get_doc({"doctype": "User", "email": user, "first_name": "Morning", "send_welcome_email": 0}).insert(

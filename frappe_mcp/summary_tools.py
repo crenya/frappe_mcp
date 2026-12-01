@@ -1,11 +1,13 @@
 """morning_summary: the signed-in user switches their own morning summary email on or off (an MCP
-Digest of my_day, run as themselves, sent to their own address). It changes nothing but that digest."""
+Digest of my_day, run as themselves, sent to their own address). It changes nothing but that digest.
+Switching it on is a change, so it needs write access like any other (MCP Settings > Allow Write and
+Write Allowed Roles); status and off are always allowed, so nobody is stuck with an email they can't stop."""
 
 import frappe
 from frappe import _
 from frappe.utils import cint, get_fullname
 
-from frappe_mcp.guards import ToolError
+from frappe_mcp.guards import ToolError, check_write_access
 from frappe_mcp.utils import jsonable, schema
 
 DEFAULT_HOUR = 7
@@ -44,6 +46,7 @@ def morning_summary(*, action="status", hour=None):
 			frappe.db.set_value("MCP Digest", name, "enabled", 0)
 		return jsonable({**_state(user, name), "message": _("The morning summary is off.")})
 
+	check_write_access()
 	if hour is not None and not 0 <= cint(hour) <= 23:
 		raise ToolError(_("hour must be 0 to 23"))
 	email = frappe.db.get_value("User", user, "email")
@@ -92,7 +95,7 @@ SUMMARY_TOOLS = {
 			"The signed-in user's own morning summary email: what needs them today (the my_day items, with "
 			"links to each record), sent to their email address once a day. action: status (default), on "
 			"(optionally with hour, 0 to 23 in the site's time zone, default 7) or off. It is skipped on days "
-			"with nothing to report. Use it when the user asks to get a daily summary, a morning email, or "
+			"with nothing to report. Switching it on needs write access; status and off always work. Use it when the user asks to get a daily summary, a morning email, or "
 			"to stop it."
 		),
 		"inputSchema": schema(

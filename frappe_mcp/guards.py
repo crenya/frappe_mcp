@@ -886,14 +886,23 @@ def refusal_reason(doc, ptype: str = "read") -> str | None:
 	user = frappe.session.user
 	try:
 		hooks = frappe.get_hooks("has_permission") or {}
+		none_refuses = _hook_none_refuses()
 		for method in reversed([*hooks.get(doc.doctype, []), *hooks.get("*", [])]):
 			verdict = frappe.call(method, doc=doc, ptype=ptype, user=user)
-			if verdict is not None:
-				if not verdict:
-					return _("an access rule from the {0} app refuses it ({1})").format(
-						method.split(".")[0], method
+			if verdict is None and not none_refuses:
+				continue
+			if not verdict:
+				note = (
+					_(
+						"; it answers None, which this Frappe version reads as a refusal: the app should answer True"
 					)
-				break
+					if verdict is None
+					else ""
+				)
+				return _("an access rule from the {0} app refuses it ({1}){2}").format(
+					method.split(".")[0], method, note
+				)
+			break
 		perms = get_role_permissions(frappe.get_meta(doc.doctype), user=user)
 		if not perms.get(ptype):
 			if (perms.get("if_owner") or {}).get(ptype) and doc.get("owner") != user:
@@ -906,6 +915,20 @@ def refusal_reason(doc, ptype: str = "read") -> str | None:
 	except Exception:
 		return None
 	return None
+
+
+def _hook_none_refuses() -> bool:
+	"""Whether this Frappe reads a has_permission hook's None as a refusal. Frappe 15 skips None;
+	16.6x checks `if not controller_permission`. Read from Frappe's own code, so the answer follows
+	whichever version the site runs."""
+	import inspect
+
+	from frappe.permissions import has_controller_permissions
+
+	try:
+		return "is not None" not in inspect.getsource(has_controller_permissions)
+	except (OSError, TypeError):
+		return False
 
 
 def no_permission(doc, ptype: str = "read") -> "ToolError":

@@ -114,6 +114,20 @@ class TestAdministration(FrappeTestCase):
 			"User Permission", call_tool("describe_app", {"app": "frappe", "module": "Desk"})["guide"]
 		)
 
+	def test_set_role_permission_reports_the_rule(self):
+		# the Role Permissions Manager answers null, so the tool reports the rule as it now stands
+		self._settings(admin_roles=["System Manager"])
+		self.addCleanup(frappe.permissions.reset_perms, "Note")
+		frappe.set_user(ADMIN)
+		args = {"doctype": "Note", "role": "Blogger", "permlevel": 0}
+		added = call_tool("set_role_permission", {"action": "add", **args})
+		self.assertEqual(added["rule"]["role"], "Blogger")
+		on = call_tool("set_role_permission", {"action": "update", "right": "read", "value": 1, **args})
+		self.assertEqual(on["rule"]["read"], 1)
+		off = call_tool("set_role_permission", {"action": "update", "right": "read", "value": 0, **args})
+		self.assertEqual(off["rule"]["read"], 0)
+		self.assertIsNone(call_tool("set_role_permission", {"action": "remove", **args})["rule"])
+
 	def test_never_secrets_protected_users_or_own_roles(self):
 		self._settings(admin_roles=["System Manager"])
 		frappe.set_user(ADMIN)

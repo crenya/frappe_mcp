@@ -7,6 +7,7 @@ company; and the current financial year. Everything respects the user's permissi
 """
 
 import frappe
+from frappe import _
 from frappe.utils import today
 
 from frappe_mcp.guards import is_blocked
@@ -73,25 +74,47 @@ def site_info():
 	default_company = frappe.defaults.get_user_default("Company") or (
 		companies[0].name if len(companies) == 1 else None
 	)
-	return jsonable(
+	info = {
+		"user": {
+			"id": user,
+			"full_name": frappe.utils.get_fullname(user),
+			"language": frappe.get_cached_value("User", user, "language") or frappe.db.get_default("lang"),
+			"roles": sorted(r for r in NOTABLE_ROLES if r in roles),
+		},
+		"apps": _app_versions(),
+		"companies": companies,
+		"default_company": default_company,
+		"fiscal_year": _fiscal_year(default_company) if default_company else None,
+		"currency": frappe.db.get_default("currency"),
+		"date_format": frappe.db.get_default("date_format"),
+		"time_zone": frappe.utils.get_system_timezone(),
+		"today": today(),
+	}
+	if "System Manager" in roles:
+		info["access_rule_warnings"] = _access_rule_warnings()
+	return jsonable(info)
+
+
+def _access_rule_warnings():
+	"""Installed apps' has_permission hooks that answer None where this Frappe reads None as a
+	refusal, so everyone but Administrator is refused that DocType's records."""
+	from frappe_mcp.permission_audit import hook_issues
+
+	try:
+		issues = hook_issues()
+	except Exception:
+		return []
+	return [
 		{
-			"user": {
-				"id": user,
-				"full_name": frappe.utils.get_fullname(user),
-				"language": frappe.get_cached_value("User", user, "language")
-				or frappe.db.get_default("lang"),
-				"roles": sorted(r for r in NOTABLE_ROLES if r in roles),
-			},
-			"apps": _app_versions(),
-			"companies": companies,
-			"default_company": default_company,
-			"fiscal_year": _fiscal_year(default_company) if default_company else None,
-			"currency": frappe.db.get_default("currency"),
-			"date_format": frappe.db.get_default("date_format"),
-			"time_zone": frappe.utils.get_system_timezone(),
-			"today": today(),
+			**issue,
+			"problem": _(
+				"{0} can answer None (line {1}). This Frappe reads None as a refusal, so everyone but "
+				"Administrator is refused {2} records while the list still loads. The {3} app should "
+				"answer True where it means 'let the roles decide'."
+			).format(issue["method"], issue["line"], issue["doctype"], issue["app"]),
 		}
-	)
+		for issue in issues
+	]
 
 
 SITE_TOOLS = {
@@ -103,7 +126,9 @@ SITE_TOOLS = {
 			"Who the user is (name, language, main roles), which "
 			"Frappe apps the site runs with versions (ERPNext, Frappe HR, Frappe CRM, Helpdesk, India "
 			"Compliance, Lending, Healthcare, Education, LMS, ...), the companies the user may read with "
-			"currency, their default company and the current financial year."
+			"currency, their default company and the current financial year. For a System Manager it "
+			"also lists access_rule_warnings: installed apps' access rules that refuse everyone on this "
+			"Frappe version."
 		),
 		"inputSchema": schema({}),
 	},

@@ -17,6 +17,7 @@ import frappe
 from frappe import _
 from frappe.model.base_document import BaseDocument, get_controller
 from frappe.model.document import Document
+from frappe.utils import cint
 
 from frappe_mcp import safety
 from frappe_mcp.audit import redact
@@ -514,7 +515,24 @@ def set_role_permission(*, action, doctype, role, permlevel=0, right=None, value
 		method, args = _PM + "remove", {"doctype": doctype, "role": role, "permlevel": permlevel}
 	else:
 		raise ToolError(_("action must be add, update or remove"))
-	return _run_action("set_role_permission", method=method, args=args)
+	res = _run_action("set_role_permission", method=method, args=args)
+	# the Role Permissions Manager returns nothing, so report the rule as it now stands
+	res["rule"] = _role_rule(doctype, role, permlevel)
+	return res
+
+
+def _role_rule(doctype, role, permlevel):
+	"""The role's rule on the DocType at this level after the change: its rights, or None when the
+	role has none there. Custom rules replace the standard ones once a DocType has any."""
+	source = "Custom DocPerm" if frappe.db.exists("Custom DocPerm", {"parent": doctype}) else "DocPerm"
+	rows = frappe.get_all(
+		source,
+		filters={"parent": doctype, "role": role, "permlevel": cint(permlevel)},
+		fields=["if_owner", *PERMISSION_RIGHTS],
+	)
+	if not rows:
+		return None
+	return {"role": role, "permlevel": cint(permlevel), **{k: cint(v) for k, v in rows[0].items()}}
 
 
 PERMISSION_RIGHTS = (

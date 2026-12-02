@@ -71,6 +71,10 @@ INSTRUCTIONS = (
 	"document, pass values.modified from get_document to update_document. Switch the user's morning "
 	"summary email with morning_summary when they ask for a daily summary or to stop it. For a "
 	"scheduled agent run, follow get_agent_task and finish with one save_agent_report call. "
+	"When a document is refused, the error says why (an app's access rule, a missing role right, an "
+	"If Owner rule or a User Permission): tell the user that reason and who can change it, and change "
+	"role permissions only when the reason is a missing role right and the user asks for it; "
+	"set_role_permission returns the rule as it stands after the change. "
 	+ RETRY_HINT
 )
 

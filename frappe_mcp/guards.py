@@ -874,3 +874,42 @@ def to_tool_error(exc, tool) -> ToolError:
 	finally:
 		frappe.clear_messages()
 		frappe.flags.error_message = None
+
+
+def refusal_reason(doc, ptype: str = "read") -> str | None:
+	"""Why the signed-in user may not `ptype` this document, as a category the user can act on: an
+	app's access rule (named), a missing role right, an If Owner rule, or a User Permission. It never
+	repeats Frappe's permission log, which can name linked values the user may not read. None when
+	the reason can't be told."""
+	from frappe.permissions import get_role_permissions, has_user_permission
+
+	user = frappe.session.user
+	try:
+		hooks = frappe.get_hooks("has_permission") or {}
+		for method in reversed([*hooks.get(doc.doctype, []), *hooks.get("*", [])]):
+			verdict = frappe.call(method, doc=doc, ptype=ptype, user=user)
+			if verdict is not None:
+				if not verdict:
+					return _("an access rule from the {0} app refuses it ({1})").format(
+						method.split(".")[0], method
+					)
+				break
+		perms = get_role_permissions(frappe.get_meta(doc.doctype), user=user)
+		if not perms.get(ptype):
+			if (perms.get("if_owner") or {}).get(ptype) and doc.get("owner") != user:
+				return _("your roles allow {0} on {1} only for documents you created (If Owner)").format(
+					ptype, doc.doctype
+				)
+			return _("none of your roles has the {0} right on {1}").format(ptype, doc.doctype)
+		if not has_user_permission(doc, user, ptype=ptype):
+			return _("a User Permission on your user limits which linked records you may open")
+	except Exception:
+		return None
+	return None
+
+
+def no_permission(doc, ptype: str = "read") -> "ToolError":
+	"""The refusal for one document, with the reason when it can be told."""
+	reason = refusal_reason(doc, ptype)
+	message = _("No permission to {0} {1} {2}").format(ptype, doc.doctype, doc.name)
+	return ToolError(f"{message}: {reason}." if reason else message)

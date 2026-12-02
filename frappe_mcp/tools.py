@@ -32,6 +32,7 @@ from frappe_mcp.guards import (
 	check_doctype,
 	check_document_references,
 	check_result_size,
+	no_permission,
 	child_readable_permlevels,
 	clamp_limit,
 	get_fieldtype,
@@ -237,7 +238,7 @@ def get_document(*, doctype, name):
 
 	doc = frappe.get_doc(doctype, name)
 	if not doc.has_permission("read"):
-		raise ToolError(_("No permission to read {0} {1}").format(doctype, name))
+		raise no_permission(doc, "read")
 	check_document_references(meta, doc)
 	return check_result_size(jsonable(stripped_document(doc)))
 

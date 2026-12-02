@@ -16,7 +16,7 @@ from frappe_mcp.business_tools import (
 	receivables_summary,
 	section,
 )
-from frappe_mcp.guards import ToolError, add_reference_filters, check_doctype, clamp_limit
+from frappe_mcp.guards import ToolError, add_reference_filters, check_doctype, clamp_limit, no_permission
 from frappe_mcp.utils import jsonable, schema, sql_function
 from frappe_mcp.write_tools import READ_ANNOTATIONS
 
@@ -31,7 +31,7 @@ def _customer_profile(customer):
 		raise ToolError(_("Customer {0} not found").format(customer))
 	doc = frappe.get_doc("Customer", customer)
 	if not doc.has_permission("read"):
-		raise ToolError(_("No permission to read Customer {0}").format(customer))
+		raise no_permission(doc, "read")
 	doc.apply_fieldlevel_read_permissions()
 	fields = readable_fields(
 		"Customer",

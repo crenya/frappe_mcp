@@ -569,4 +569,15 @@ def status():
 		"registrations_left": left,
 		"registration_limit": REGISTER_LIMIT_PER_IP,
 		"registrations_reset_seconds": reset_seconds,
+		# how many installed apps' access rules refuse everyone on this Frappe (names: site_info)
+		"permission_hook_issues": _permission_hook_issues(),
 	}
+
+
+def _permission_hook_issues() -> int:
+	from frappe_mcp.permission_audit import hook_issues
+
+	try:
+		return len(hook_issues())
+	except Exception:
+		return 0

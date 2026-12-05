@@ -159,3 +159,71 @@ class TestMyDayActions(FrappeTestCase):
 		self.assertEqual((item["severity"], item["count"]), ("high", 1))
 		with patch.object(day_tools, "query", lambda *a, **k: []):
 			self.assertEqual(day_tools._bank_unreconciled("Administrator", as_of), [])
+
+
+def _it(key, count, title=None, amount=None, ref=None):
+	item = {"key": key, "count": count, "title": title or key}
+	if amount is not None:
+		item["amount"] = amount
+	if ref:
+		item["ref"] = ref
+	return item
+
+
+class TestSinceYesterday(FrappeTestCase):
+	"""The delta between two morning summaries, as pure functions."""
+
+	def test_snapshot_keeps_key_count_amount_and_title(self):
+		snapshot = day_tools.snapshot_of(
+			[
+				_it("overdue_receivables", 4, "4 overdue", 1200.5),
+				_it("todos_due", 2),
+				_it("metric_alert", 1, ref="A1"),
+			]
+		)
+		self.assertEqual(
+			snapshot,
+			{
+				"overdue_receivables": {"count": 4, "amount": 1200.5, "title": "4 overdue"},
+				"todos_due": {"count": 2, "amount": None, "title": "todos_due"},
+				"metric_alert:A1": {"count": 1, "amount": None, "title": "metric_alert"},
+			},
+		)
+
+	def test_new_up_down_same_and_cleared(self):
+		previous = {
+			"a": {"count": 2, "amount": None, "title": "A items"},
+			"b": {"count": 5, "amount": None, "title": "B items"},
+			"c": {"count": 1, "amount": None, "title": "C items"},
+			"gone": {"count": 3, "amount": None, "title": "Gone items"},
+		}
+		items = [_it("a", 5), _it("b", 3), _it("c", 1), _it("fresh", 4)]
+		changes, cleared = day_tools.changes_since(previous, items)
+		self.assertEqual(changes["a"], {"status": "up", "delta": 3})
+		self.assertEqual(changes["b"], {"status": "down", "delta": -2})
+		self.assertEqual(changes["c"], {"status": "same", "delta": 0})
+		self.assertEqual(changes["fresh"], {"status": "new", "delta": 4})
+		self.assertEqual(cleared, [{"key": "gone", "title": "Gone items"}])
+
+	def test_no_earlier_snapshot_compares_nothing(self):
+		self.assertEqual(day_tools.changes_since(None, [_it("a", 1)]), ({}, []))
+		# an earlier summary that listed nothing makes everything new
+		changes, cleared = day_tools.changes_since({}, [_it("a", 1)])
+		self.assertEqual((changes["a"]["status"], cleared), ("new", []))
+
+	def test_items_that_share_a_key_are_told_apart_by_ref(self):
+		previous = day_tools.snapshot_of([_it("metric_alert", 1, ref="A1")])
+		changes, cleared = day_tools.changes_since(previous, [_it("metric_alert", 1, ref="A2")])
+		self.assertEqual(changes["metric_alert:A2"]["status"], "new")
+		self.assertEqual([c["key"] for c in cleared], ["metric_alert:A1"])
+
+	def test_my_day_without_since_is_unchanged(self):
+		result = day_tools.my_day()
+		self.assertNotIn("cleared", result)
+		self.assertFalse([i for i in result["items"] if "change" in i])
+
+	def test_my_day_with_since_marks_items_and_lists_cleared(self):
+		result = day_tools.my_day(since={"vanished": {"count": 2, "amount": None, "title": "Old news"}})
+		self.assertEqual(result["cleared"], [{"key": "vanished", "title": "Old news"}])
+		for item in result["items"]:
+			self.assertEqual(item["change"]["status"], "new")

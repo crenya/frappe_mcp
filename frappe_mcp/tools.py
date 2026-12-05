@@ -51,6 +51,7 @@ from frappe_mcp.guards import (
 from frappe_mcp.howto_tools import HOWTO_TOOLS
 from frappe_mcp.hr_tools import HR_TOOLS
 from frappe_mcp.master_tools import MASTER_TOOLS
+from frappe_mcp.metric_alerts import METRIC_TOOLS
 from frappe_mcp.people_tools import PEOPLE_TOOLS
 from frappe_mcp.playbooks import PLAYBOOK_TOOLS
 from frappe_mcp.sales_tools import SALES_TOOLS
@@ -791,6 +792,7 @@ TOOLS.update(APP_MAP_TOOLS)
 TOOLS.update(MASTER_TOOLS)
 TOOLS.update(HOWTO_TOOLS)
 TOOLS.update(SUMMARY_TOOLS)
+TOOLS.update(METRIC_TOOLS)
 
 
 def is_available(spec):
@@ -820,6 +822,7 @@ def available_tools():
 _JSON_TYPES = {
 	"string": lambda v: isinstance(v, str),
 	"integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+	"number": lambda v: isinstance(v, int | float) and not isinstance(v, bool),
 	"object": lambda v: isinstance(v, dict),
 	"array": lambda v: isinstance(v, list),
 	"boolean": lambda v: isinstance(v, bool),

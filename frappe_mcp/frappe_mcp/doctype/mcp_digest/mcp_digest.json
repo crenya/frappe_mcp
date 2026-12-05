@@ -118,6 +118,16 @@
    "fieldtype": "Small Text",
    "label": "Last Status",
    "read_only": 1
+  },
+  {
+   "fieldname": "snapshot",
+   "fieldtype": "Code",
+   "label": "Last Summary Snapshot",
+   "options": "JSON",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1,
+   "description": "What the last morning summary listed, so the next one can say what changed."
   }
  ],
  "doctype": "DocType",
@@ -148,6 +158,7 @@
   "playbook",
   "status_section",
   "last_sent",
-  "last_status"
+  "last_status",
+  "snapshot"
  ]
 }

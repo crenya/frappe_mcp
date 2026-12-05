@@ -1,0 +1,158 @@
+{
+ "doctype": "DocType",
+ "name": "MCP Metric Alert",
+ "module": "Frappe Mcp",
+ "owner": "Administrator",
+ "engine": "InnoDB",
+ "naming_rule": "Random",
+ "autoname": "hash",
+ "track_changes": 0,
+ "creation": "2026-12-05 12:00:00.000000",
+ "modified": "2026-12-05 12:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "actions": [],
+ "links": [],
+ "states": [],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1
+  },
+  {
+   "role": "All",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "if_owner": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "label": "Label",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "DocType",
+   "options": "DocType",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "measure",
+   "fieldtype": "Select",
+   "label": "Measure",
+   "options": "count\nsum",
+   "default": "count",
+   "reqd": 1
+  },
+  {
+   "fieldname": "field",
+   "fieldtype": "Data",
+   "label": "Field",
+   "description": "The numeric field to add up when the measure is sum."
+  },
+  {
+   "fieldname": "filters",
+   "fieldtype": "Code",
+   "label": "Filters",
+   "options": "JSON",
+   "default": "[]"
+  },
+  {
+   "fieldname": "column_break_rule",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "op",
+   "fieldtype": "Select",
+   "label": "Operator",
+   "options": ">\n>=\n<\n<=",
+   "reqd": 1
+  },
+  {
+   "fieldname": "threshold",
+   "fieldtype": "Float",
+   "label": "Threshold",
+   "reqd": 1
+  },
+  {
+   "fieldname": "status_section",
+   "fieldtype": "Section Break",
+   "label": "Last Check"
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "ok\ncrossed",
+   "default": "ok",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "last_value",
+   "fieldtype": "Float",
+   "label": "Last Value",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_checked",
+   "fieldtype": "Datetime",
+   "label": "Last Checked",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_alerted",
+   "fieldtype": "Datetime",
+   "label": "Last Alerted",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "user",
+  "label",
+  "enabled",
+  "reference_doctype",
+  "measure",
+  "field",
+  "filters",
+  "column_break_rule",
+  "op",
+  "threshold",
+  "status_section",
+  "state",
+  "last_value",
+  "last_checked",
+  "last_alerted"
+ ]
+}

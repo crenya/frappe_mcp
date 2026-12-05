@@ -6,6 +6,9 @@ records. A check the user may not read is skipped (and named in `skipped`), neve
 language model is involved: clients show the items as they are, or phrase them in the user's language.
 """
 
+import json
+from urllib.parse import urlencode
+
 import frappe
 from frappe import _
 from frappe.utils import add_days, date_diff, flt, fmt_money, getdate
@@ -19,10 +22,11 @@ SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 RECORDS_PER_ITEM = 5
 
 
-def _item(department, key, title, count, severity, prompt, records=(), detail=None, actions=()):
+def _item(department, key, title, count, severity, prompt, records=(), detail=None, actions=(), amount=None):
 	"""`prompt` is the main fix, asked as a question; `actions` are buttons: {label, do} asks the
-	assistant to do a step, {label, open} opens a page on the site (a /app/ path)."""
-	return {
+	assistant to do a step, {label, open} opens a page on the site (a /app/ path). `amount` is the
+	money or quantity behind the count, when there is one number for it."""
+	item = {
 		"department": department,
 		"key": key,
 		"title": title,
@@ -33,6 +37,9 @@ def _item(department, key, title, count, severity, prompt, records=(), detail=No
 		"records": list(records)[:RECORDS_PER_ITEM],
 		"actions": list(actions),
 	}
+	if amount is not None:
+		item["amount"] = amount
+	return item
 
 
 def _do(label, prompt):
@@ -55,6 +62,11 @@ def _money(totals):
 	"""{"INR": 1200.0, "USD": 50.0} -> "₹1,200.00, $50.00" (largest first)."""
 	parts = sorted(totals.items(), key=lambda kv: -kv[1])
 	return ", ".join(fmt_money(amount, currency=cur) for cur, amount in parts)
+
+
+def _single_amount(totals):
+	"""The total when it is in one currency; amounts in different currencies are not added up."""
+	return round(next(iter(totals.values())), 2) if len(totals) == 1 else None
 
 
 # ------------------------------------------------------------------ checks
@@ -211,6 +223,7 @@ def _receivables(user, as_of):
 				),
 				_open(_("Receivables report"), "/app/query-report/Accounts Receivable"),
 			],
+			amount=_single_amount(totals),
 		)
 	]
 
@@ -247,6 +260,7 @@ def _payables(user, as_of):
 				),
 				_open(_("Payables report"), "/app/query-report/Accounts Payable"),
 			],
+			amount=_single_amount(totals),
 		)
 	]
 
@@ -622,6 +636,134 @@ def _bank_unreconciled(user, as_of):
 	]
 
 
+def _metric_alerts(user, as_of):
+	"""Metric alerts of this user that have crossed their level, as of the last hourly check."""
+	from frappe_mcp.basis import answer_basis
+	from frappe_mcp.metric_alerts import DOCTYPE, condition_text, number_text
+
+	rows = frappe.get_list(
+		DOCTYPE,
+		filters={"user": user, "enabled": 1, "state": "crossed"},
+		fields=[
+			"name",
+			"label",
+			"reference_doctype",
+			"measure",
+			"field",
+			"filters",
+			"op",
+			"threshold",
+			"last_value",
+		],
+		order_by="creation asc",
+	)
+	items = []
+	for r in rows:
+		actions = []
+		if frappe.has_permission(r.reference_doctype, "read"):
+			try:
+				filters = json.loads(r.filters) if r.filters else None
+				path = answer_basis(frappe.get_meta(r.reference_doctype), filters)["open"]
+				actions.append(_open(_("Open the list"), path))
+			except Exception:
+				frappe.clear_last_message()
+		item = _item(
+			"Metrics",
+			"metric_alert",
+			_("{0} is {1}").format(r.label, number_text(r.last_value)),
+			1,
+			"high",
+			_("Why is {0} at {1}? Show what is behind it.").format(r.label, number_text(r.last_value)),
+			detail=_("You asked to be told when it is {0}").format(condition_text(r)),
+			actions=actions,
+			amount=r.last_value,
+		)
+		item["ref"] = r.name
+		items.append(item)
+	return items
+
+
+def _list_open(doctype, filters):
+	return f"/app/{doctype.lower().replace(' ', '-')}?" + urlencode(
+		{k: json.dumps(v) if isinstance(v, list) else v for k, v in filters.items()}
+	)
+
+
+def _readiness_item(key, title, filters, rows, prompt, detail, label):
+	return _item(
+		"Accounts",
+		key,
+		title,
+		len(rows),
+		"medium",
+		prompt,
+		[_ref("Sales Invoice", r.name, f"{r.customer} · {r.name}") for r in rows],
+		detail,
+		[_open(label, _list_open("Sales Invoice", filters))],
+	)
+
+
+def _einvoice_not_generated(user, as_of):
+	"""India Compliance: submitted invoices from the last 30 days whose e-invoice is still pending or
+	failed. Left out on sites without that field."""
+	if not frappe.get_meta("Sales Invoice").has_field("einvoice_status"):
+		return []
+	since = add_days(as_of, -30)
+	rows = query(
+		"Sales Invoice",
+		[
+			["docstatus", "=", 1],
+			["einvoice_status", "in", ["Pending", "Failed"]],
+			["posting_date", ">=", since],
+		],
+		["name", "customer", "posting_date", "einvoice_status"],
+		"posting_date asc",
+	)
+	if not rows:
+		return []
+	failed = sum(1 for r in rows if r.einvoice_status == "Failed")
+	return [
+		_readiness_item(
+			"einvoice_pending",
+			_("{0} sales invoices have no e-invoice yet").format(len(rows)),
+			{
+				"docstatus": 1,
+				"einvoice_status": ["in", ["Pending", "Failed"]],
+				"posting_date": [">=", str(since)],
+			},
+			rows,
+			_("Which sales invoices from the last 30 days still need an e-invoice? Group by customer."),
+			_("{0} failed").format(failed) if failed else _("Generate them before the filing deadline"),
+			_("Open the invoices"),
+		)
+	]
+
+
+def _ewaybill_pending(user, as_of):
+	"""India Compliance: submitted invoices whose e-way bill is still pending."""
+	if not frappe.get_meta("Sales Invoice").has_field("e_waybill_status"):
+		return []
+	rows = query(
+		"Sales Invoice",
+		[["docstatus", "=", 1], ["e_waybill_status", "=", "Pending"]],
+		["name", "customer", "posting_date"],
+		"posting_date asc",
+	)
+	if not rows:
+		return []
+	return [
+		_readiness_item(
+			"ewaybill_pending",
+			_("{0} sales invoices have an e-way bill pending").format(len(rows)),
+			{"docstatus": 1, "e_waybill_status": "Pending"},
+			rows,
+			_("Which sales invoices still need an e-way bill? Group by customer."),
+			_("Oldest from {0}").format(rows[0].posting_date),
+			_("Open the invoices"),
+		)
+	]
+
+
 def _default_actions():
 	"""Buttons for items whose check does not set its own."""
 	return {
@@ -683,10 +825,57 @@ CHECKS = (
 	(_drafts_to_finish, (), ()),
 	(_late_deliveries, ("Sales Order",), ()),
 	(_bank_unreconciled, ("Bank Transaction",), ()),
+	(_metric_alerts, ("MCP Metric Alert",), ()),
+	(_einvoice_not_generated, ("Sales Invoice",), ()),
+	(_ewaybill_pending, ("Sales Invoice",), ()),
 )
 
 
-def my_day(*, as_of=None, limit=None):
+# ------------------------------------------------------------------ since the last summary
+
+
+def snapshot_key(item):
+	"""One key per item; items that come in several (a metric alert each) carry a `ref`."""
+	return f"{item['key']}:{item['ref']}" if item.get("ref") else item["key"]
+
+
+def snapshot_of(items):
+	"""What a morning summary remembers of each item: its count, its amount when it has one, and
+	its title (to say what cleared)."""
+	return {
+		snapshot_key(i): {"count": i.get("count") or 0, "amount": i.get("amount"), "title": i.get("title")}
+		for i in items
+		if i.get("key")
+	}
+
+
+def changes_since(previous, items):
+	"""Compare today's items with an earlier snapshot.
+
+	Returns ({snapshot key: {"status": new|up|down|same, "delta": count change}}, cleared), where
+	cleared lists the items that were in the snapshot and are gone. With no snapshot (None) nothing is
+	compared, so the first summary does not call everything new."""
+	if previous is None:
+		return {}, []
+	changes, seen = {}, set()
+	for item in items:
+		key = snapshot_key(item)
+		seen.add(key)
+		before = previous.get(key)
+		if before is None:
+			changes[key] = {"status": "new", "delta": item["count"]}
+			continue
+		delta = item["count"] - (before.get("count") or 0)
+		changes[key] = {"status": "up" if delta > 0 else "down" if delta < 0 else "same", "delta": delta}
+	cleared = [
+		{"key": key, "title": before.get("title") or key}
+		for key, before in previous.items()
+		if key not in seen
+	]
+	return changes, cleared
+
+
+def my_day(*, as_of=None, limit=None, since=None):
 	as_of = _as_of(as_of)
 	limit = clamp_limit(limit)
 	user = frappe.session.user
@@ -711,6 +900,12 @@ def my_day(*, as_of=None, limit=None):
 		if not item["actions"]:
 			item["actions"] = defaults.get(item["key"], [])
 	items.sort(key=lambda i: (SEVERITY_ORDER[i["severity"]], -i["count"]))
+	extra = {}
+	if since is not None:
+		changes, cleared = changes_since(since, items)
+		for item in items:
+			item["change"] = changes[snapshot_key(item)] if changes else None
+		extra["cleared"] = cleared
 	full_name = frappe.utils.get_fullname(user)
 	return jsonable(
 		{
@@ -720,6 +915,7 @@ def my_day(*, as_of=None, limit=None):
 			"item_count": len(items),
 			"checked": checked,
 			"skipped": skipped,
+			**extra,
 			"note": _(
 				"Only what this user may read is checked. Each item's prompt is a ready question to ask "
 				"next; its records are the first few documents behind it."
@@ -739,7 +935,8 @@ DAY_TOOLS = {
 			"receivables and payables due this week, HR gaps (open leave, employees without a salary "
 			"structure, holiday lists ending), support tickets past SLA or unassigned or assigned to them, "
 			"late purchase orders and sales deliveries, stock to reorder, draft bills with lines missing an "
-			"item, drafts left unfinished and unreconciled bank transactions. Items come most urgent first, "
+			"item, drafts left unfinished and unreconciled bank transactions, crossed metric alerts the user follows and, on sites "
+			"with India Compliance, sales invoices without an e-invoice or with an e-way bill pending. Items come most urgent first, "
 			"each with a ready follow-up prompt and fix buttons (actions: {label, do} for a step to carry "
 			"out, {label, open} to open a page on the site)."
 		),
@@ -750,6 +947,14 @@ DAY_TOOLS = {
 					"type": "integer",
 					"minimum": 1,
 					"description": "Max items (capped by MCP Settings)",
+				},
+				"since": {
+					"type": "object",
+					"description": (
+						"An earlier snapshot ({item key: {count, amount, title}}); each item then says what "
+						"changed (change: new, up, down or same, with the count difference) and cleared "
+						"lists what is gone."
+					),
 				},
 			}
 		),

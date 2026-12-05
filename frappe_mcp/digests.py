@@ -10,7 +10,7 @@ import frappe
 from frappe import _
 from frappe.utils import escape_html, flt, get_url, getdate, now_datetime, today, validate_email_address
 
-from frappe_mcp import audit
+from frappe_mcp import audit, day_tools
 from frappe_mcp.guards import ToolError
 from frappe_mcp.settings import get_settings
 from frappe_mcp.tools import TOOLS, call_tool
@@ -200,7 +200,16 @@ def is_due(digest, day=None):
 	return digest.frequency == "Monthly" and day.day == 1
 
 
-def build(digest):
+def previous_snapshot(digest):
+	"""What the last my_day email listed, or None when there was none (or it cannot be read)."""
+	try:
+		snapshot = json.loads(digest.get("snapshot") or "null")
+	except ValueError:
+		return None
+	return snapshot if isinstance(snapshot, dict) else None
+
+
+def build(digest, extra=None):
 	"""Run the summary as digest.run_as (with the endpoint's access rules) and return the result."""
 	from frappe_mcp.api import _check_access, _Denied
 
@@ -211,7 +220,7 @@ def build(digest):
 			_check_access(get_settings(), digest.run_as)
 		except _Denied as e:
 			raise ToolError(e.message)
-		return call_tool(digest.tool, _arguments(digest))
+		return call_tool(digest.tool, {**_arguments(digest), **(extra or {})})
 	finally:
 		frappe.set_user(user)
 
@@ -235,6 +244,18 @@ def _desk_url(doctype, name):
 	return get_url(f"/app/{frappe.scrub(doctype).replace('_', '-')}/{quote(str(name))}")
 
 
+def change_text(change, since_label):
+	"""'new', '▲ 3 since yesterday' or '▼ 2 since yesterday' for an item's change; '' when unchanged."""
+	status = (change or {}).get("status")
+	if status == "new":
+		return _("new")
+	if status == "up":
+		return f"▲ {change['delta']} {since_label}"
+	if status == "down":
+		return f"▼ {-change['delta']} {since_label}"
+	return ""
+
+
 def _render_my_day(digest, result):
 	"""The morning summary: a short list a person reads on the phone, each item with its records and
 	the pages to open; the prompt is what to ask the assistant to fix it."""
@@ -251,12 +272,16 @@ def _render_my_day(digest, result):
 			+ (_("1 thing needs you today.") if count == 1 else _("{0} things need you today.").format(count))
 			+ "</b></p>"
 		)
+	since_label = _("since yesterday") if digest.frequency == "Daily" else _("since the last summary")
 	for item in items:
 		dot = {"high": "#dc2626", "medium": "#d97706"}.get(item.get("severity"), "#6b7280")
 		lines = [
 			f"<div style='margin:0 0 16px;padding-left:10px;border-left:3px solid {dot}'>"
 			f"<b>{escape_html(item.get('title') or '')}</b>"
 		]
+		change = change_text(item.get("change"), since_label)
+		if change:
+			lines.append(f" <span style='color:#2563eb'>{escape_html(change)}</span>")
 		if item.get("detail"):
 			lines.append(f"<br><span style='color:#555'>{escape_html(item['detail'])}</span>")
 		refs = [
@@ -279,6 +304,13 @@ def _render_my_day(digest, result):
 			)
 		lines.append("</div>")
 		parts.append("".join(lines))
+	cleared = result.get("cleared") or []
+	if cleared:
+		parts.append(
+			f"<p><b>{_('Cleared since yesterday') if digest.frequency == 'Daily' else _('Cleared since the last summary')}</b></p><ul>"
+			+ "".join(f"<li>{escape_html(c.get('title') or '')}</li>" for c in cleared)
+			+ "</ul>"
+		)
 	if count > len(items):
 		parts.append(f"<p>{_('{0} more in your assistant.').format(count - len(items))}</p>")
 	parts.append(
@@ -355,14 +387,17 @@ def send(digest):
 	"""Build and email one digest; records the outcome on the digest and in MCP Request Log."""
 	status, error = "Success", None
 	try:
-		result = build(digest)
-		if digest.skip_when_empty and digest.tool == "my_day" and not result.get("items"):
-			frappe.db.set_value(
-				"MCP Digest",
-				digest.name,
-				{"last_sent": now_datetime(), "last_status": _("Nothing to report; not sent")},
-				update_modified=False,
-			)
+		earlier = previous_snapshot(digest) if digest.tool == "my_day" else None
+		result = build(digest, {"since": earlier}) if earlier is not None else build(digest)
+		# remembered for the next summary; a result cut short by the item limit is not a full picture
+		items = result.get("items") or []
+		complete = digest.tool == "my_day" and (result.get("item_count") or len(items)) == len(items)
+		snapshot = json.dumps(day_tools.snapshot_of(items)) if complete else None
+		if digest.skip_when_empty and digest.tool == "my_day" and not items and not result.get("cleared"):
+			values = {"last_sent": now_datetime(), "last_status": _("Nothing to report; not sent")}
+			if snapshot is not None:
+				values["snapshot"] = snapshot
+			frappe.db.set_value("MCP Digest", digest.name, values, update_modified=False)
 			return _("Nothing to report; not sent")
 		frappe.sendmail(
 			recipients=_recipients(digest),
@@ -372,6 +407,8 @@ def send(digest):
 			reference_name=digest.name,
 		)
 		message = _("Sent to {0}").format(", ".join(_recipients(digest)))
+		if snapshot is not None:
+			frappe.db.set_value("MCP Digest", digest.name, "snapshot", snapshot, update_modified=False)
 	except ToolError as e:
 		status, error = "Error", str(e)
 		message = _("Not sent: {0}").format(error)

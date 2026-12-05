@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 
 import frappe
@@ -155,7 +156,10 @@ MY_DAY = {
 			"detail": "INR 1,40,000",
 			"prompt": "Which customers owe the most?",
 			"records": [{"doctype": "Sales Invoice", "name": "SINV-0001", "label": "SINV-0001"}],
-			"actions": [{"label": "Open list", "open": "/app/sales-invoice?status=Overdue"}, {"label": "Remind", "do": "x"}],
+			"actions": [
+				{"label": "Open list", "open": "/app/sales-invoice?status=Overdue"},
+				{"label": "Remind", "do": "x"},
+			],
 		},
 		{"title": "1 bill line without an item", "severity": "medium", "records": [], "actions": []},
 	],
@@ -186,13 +190,16 @@ class TestMorningSummary(FrappeTestCase):
 		self.assertIn("/app/sales-invoice?status=Overdue", html)
 		self.assertIn("Which customers owe the most?", html)
 		self.assertNotIn("<script>", html)
-		self.assertEqual(digests._subject(frappe._dict(tool="my_day"), MY_DAY), "Your day: 2 to do (2026-12-01)")
+		self.assertEqual(
+			digests._subject(frappe._dict(tool="my_day"), MY_DAY), "Your day: 2 to do (2026-12-01)"
+		)
 
 	def test_empty_day_is_skipped(self):
 		digest = _digest(title="_mcp my day", tool="my_day", arguments="{}", frequency="Daily").insert()
-		with patch.object(digests, "build", lambda d: {"items": [], "item_count": 0}), patch.object(
-			frappe, "sendmail"
-		) as sendmail:
+		with (
+			patch.object(digests, "build", lambda d: {"items": [], "item_count": 0}),
+			patch.object(frappe, "sendmail") as sendmail,
+		):
 			message = digests.send(digest)
 		sendmail.assert_not_called()
 		self.assertIn("Nothing to report", message)
@@ -214,9 +221,9 @@ class TestMorningSummary(FrappeTestCase):
 
 		user = "mcp_morning_ro@example.com"
 		if not frappe.db.exists("User", user):
-			frappe.get_doc({"doctype": "User", "email": user, "first_name": "Viewer", "send_welcome_email": 0}).insert(
-				ignore_permissions=True
-			)
+			frappe.get_doc(
+				{"doctype": "User", "email": user, "first_name": "Viewer", "send_welcome_email": 0}
+			).insert(ignore_permissions=True)
 		frappe.set_user(user)
 		self._write_settings(1, ["System Manager"])
 		with self.assertRaises(ToolError):
@@ -234,9 +241,9 @@ class TestMorningSummary(FrappeTestCase):
 		self._write_settings(1, [])
 		user = "mcp_morning@example.com"
 		if not frappe.db.exists("User", user):
-			frappe.get_doc({"doctype": "User", "email": user, "first_name": "Morning", "send_welcome_email": 0}).insert(
-				ignore_permissions=True
-			)
+			frappe.get_doc(
+				{"doctype": "User", "email": user, "first_name": "Morning", "send_welcome_email": 0}
+			).insert(ignore_permissions=True)
 		frappe.set_user(user)
 		self.assertFalse(call_tool("morning_summary", {})["on"])
 		on = call_tool("morning_summary", {"action": "on", "hour": 8})
@@ -247,3 +254,97 @@ class TestMorningSummary(FrappeTestCase):
 		self.assertEqual(frappe.db.count("MCP Digest", {"run_as": user}), 1)
 		self.assertFalse(call_tool("morning_summary", {"action": "off"})["on"])
 		self.assertEqual(frappe.db.get_value("MCP Digest", name, "run_as"), user)
+
+
+class TestMorningSummaryDelta(FrappeTestCase):
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.db.rollback)
+
+	def _day(self, items, **extra):
+		return {
+			"as_of": "2026-12-05",
+			"user": {"first_name": "Asha"},
+			"items": items,
+			"item_count": len(items),
+			**extra,
+		}
+
+	def _digest(self, **kw):
+		return _digest(
+			title="_mcp my day", tool="my_day", arguments="{}", frequency="Daily", skip_when_empty=1, **kw
+		)
+
+	def test_change_text(self):
+		self.assertEqual(digests.change_text({"status": "new", "delta": 4}, "since yesterday"), "new")
+		self.assertEqual(
+			digests.change_text({"status": "up", "delta": 3}, "since yesterday"), "▲ 3 since yesterday"
+		)
+		self.assertEqual(
+			digests.change_text({"status": "down", "delta": -2}, "since yesterday"), "▼ 2 since yesterday"
+		)
+		self.assertEqual(digests.change_text({"status": "same", "delta": 0}, "since yesterday"), "")
+		self.assertEqual(digests.change_text(None, "since yesterday"), "")
+
+	def test_render_shows_changes_and_cleared(self):
+		item = {"title": "5 overdue", "severity": "high", "change": {"status": "up", "delta": 3}}
+		new = {"title": "2 late orders", "severity": "medium", "change": {"status": "new", "delta": 2}}
+		html = digests.render(
+			self._digest(), self._day([item, new], cleared=[{"key": "x", "title": "3 drafts waiting"}])
+		)
+		self.assertIn("▲ 3 since yesterday", html)
+		self.assertIn(">new<", html)
+		self.assertIn("Cleared since yesterday", html)
+		self.assertIn("3 drafts waiting", html)
+		# no comparison, no change marks
+		plain = digests.render(self._digest(), self._day([{"title": "5 overdue", "severity": "high"}]))
+		self.assertNotIn("since yesterday", plain)
+
+	def test_send_stores_a_snapshot_and_the_next_email_compares(self):
+		digest = self._digest().insert()
+		calls = []
+
+		def fake_call(tool, args):
+			calls.append(args)
+			counts = [4, 3][len(calls) - 1]
+			return self._day(
+				[{"key": "todos_due", "title": f"{counts} tasks", "count": counts, "severity": "high"}]
+				+ (
+					[{"key": "gone_tomorrow", "title": "1 draft", "count": 1, "severity": "low"}]
+					if len(calls) == 1
+					else []
+				),
+			)
+
+		with patch.object(digests, "call_tool", fake_call), patch.object(frappe, "sendmail") as sendmail:
+			digests.send(digest)
+			stored = json.loads(frappe.db.get_value("MCP Digest", digest.name, "snapshot"))
+			self.assertEqual(stored["todos_due"], {"count": 4, "amount": None, "title": "4 tasks"})
+			self.assertEqual(calls[0], {})  # no earlier summary: nothing to compare
+			digest.reload()
+			digests.send(digest)
+		self.assertEqual(calls[1]["since"]["todos_due"]["count"], 4)
+		self.assertNotIn("since", sendmail.call_args_list[0].kwargs["message"].replace("Cleared", ""))
+
+	def test_a_cut_short_result_is_not_remembered(self):
+		digest = self._digest().insert()
+		result = self._day([{"key": "a", "title": "A", "count": 1, "severity": "low"}], item_count=9)
+		with patch.object(digests, "call_tool", lambda tool, args: result), patch.object(frappe, "sendmail"):
+			digests.send(digest)
+		self.assertFalse(frappe.db.get_value("MCP Digest", digest.name, "snapshot"))
+
+	def test_cleared_items_are_sent_even_when_nothing_else_is_left(self):
+		digest = self._digest(
+			snapshot=json.dumps({"a": {"count": 2, "amount": None, "title": "2 tasks"}})
+		).insert()
+		with (
+			patch.object(
+				digests,
+				"call_tool",
+				lambda tool, args: self._day([], cleared=[{"key": "a", "title": "2 tasks"}]),
+			),
+			patch.object(frappe, "sendmail") as sendmail,
+		):
+			digests.send(digest)
+		self.assertEqual(sendmail.call_count, 1)
+		self.assertIn("2 tasks", sendmail.call_args.kwargs["message"])

@@ -17,6 +17,7 @@ from frappe_mcp.actions import ACTION_TOOLS
 from frappe_mcp.agent_tasks import AGENT_TASK_TOOLS
 from frappe_mcp.apps import APP_MAP_TOOLS, app_tools
 from frappe_mcp.attachments import ATTACHMENT_TOOLS
+from frappe_mcp.basis import answer_basis
 from frappe_mcp.business_tools import BUSINESS_TOOLS
 from frappe_mcp.buying_tools import BUYING_TOOLS
 from frappe_mcp.day_tools import DAY_TOOLS
@@ -32,11 +33,11 @@ from frappe_mcp.guards import (
 	check_doctype,
 	check_document_references,
 	check_result_size,
-	no_permission,
 	child_readable_permlevels,
 	clamp_limit,
 	get_fieldtype,
 	is_blocked,
+	no_permission,
 	parse_order_by,
 	readable_permlevels,
 	reference_fields,
@@ -48,7 +49,6 @@ from frappe_mcp.guards import (
 	validate_filters,
 )
 from frappe_mcp.howto_tools import HOWTO_TOOLS
-from frappe_mcp.summary_tools import SUMMARY_TOOLS
 from frappe_mcp.hr_tools import HR_TOOLS
 from frappe_mcp.master_tools import MASTER_TOOLS
 from frappe_mcp.people_tools import PEOPLE_TOOLS
@@ -58,6 +58,7 @@ from frappe_mcp.search_tools import SEARCH_TOOLS
 from frappe_mcp.settings import get_settings
 from frappe_mcp.site_tools import SITE_TOOLS
 from frappe_mcp.stock_tools import STOCK_TOOLS
+from frappe_mcp.summary_tools import SUMMARY_TOOLS
 from frappe_mcp.support_tools import SUPPORT_TOOLS
 from frappe_mcp.utils import jsonable, schema, sql_function
 from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
@@ -201,7 +202,8 @@ def search_documents(*, doctype, filters=None, fields=None, order_by=None, limit
 	meta = check_doctype(doctype)
 	doctype = meta.name
 	_not_single(meta)
-	filters = add_reference_filters(meta, validate_filters(doctype, filters))
+	asked = validate_filters(doctype, filters)
+	filters = add_reference_filters(meta, asked)
 	fields, skipped = split_fields(doctype, fields)
 	fields = fields or _default_fields(meta)
 	order_by = parse_order_by(doctype, order_by)
@@ -220,6 +222,11 @@ def search_documents(*, doctype, filters=None, fields=None, order_by=None, limit
 		limit_page_length=limit,
 	)
 	result = {"doctype": doctype, "rows": rows, "count_returned": len(rows), "limit": limit, "start": start}
+	total = start + len(rows)
+	if len(rows) == limit:  # a full page: there may be more, so count them for "top 10 of 214"
+		count = frappe.get_list(doctype, filters=filters, fields=[sql_function("count", "name", "count")])
+		total = int(count[0].count if count else total)
+	result["basis"] = answer_basis(meta, asked, shown=len(rows), total=total)
 	if skipped:
 		# answered without them instead of failing; the reasons name the closest real fields
 		result["skipped_fields"] = skipped
@@ -247,9 +254,11 @@ def count_documents(*, doctype, filters=None):
 	meta = check_doctype(doctype)
 	doctype = meta.name
 	_not_single(meta)
-	filters = add_reference_filters(meta, validate_filters(doctype, filters))
+	asked = validate_filters(doctype, filters)
+	filters = add_reference_filters(meta, asked)
 	rows = frappe.get_list(doctype, filters=filters, fields=[sql_function("count", "name", "count")])
-	return {"doctype": doctype, "count": int(rows[0].count if rows else 0)}
+	count = int(rows[0].count if rows else 0)
+	return {"doctype": doctype, "count": count, "basis": answer_basis(meta, asked, total=count)}
 
 
 PERIODS = ("day", "week", "month", "quarter", "year")
@@ -429,7 +438,8 @@ def aggregate(
 		else:
 			fields.append(_aggregate_select(fn, column, alias, qualified))
 
-	filters = add_reference_filters(meta, validate_filters(doctype, filters, child_meta))
+	asked = validate_filters(doctype, filters, child_meta)
+	filters = add_reference_filters(meta, asked)
 	if child_meta is not None:
 		filters = list(filters or [])
 		# only this table's rows (a parent can hold two tables of one child DocType), and none of
@@ -461,6 +471,7 @@ def aggregate(
 				"period": period,
 				"rows": buckets[-limit:],
 				"limit": limit,
+				"basis": answer_basis(meta, asked, shown=len(buckets[-limit:])),
 				**(
 					{
 						"note": _("Only the first {0} days were read; narrow the date filter.").format(
@@ -482,7 +493,16 @@ def aggregate(
 		order_by=order_by or (f"{aliases[0]} desc" if group_by is not None else None),
 		limit_page_length=limit,
 	)
-	return jsonable({"doctype": doctype, **extra, "group_by": group_by, "rows": rows, "limit": limit})
+	return jsonable(
+		{
+			"doctype": doctype,
+			**extra,
+			"group_by": group_by,
+			"rows": rows,
+			"limit": limit,
+			"basis": answer_basis(meta, asked, shown=len(rows)),
+		}
+	)
 
 
 def _report_allowed(report):

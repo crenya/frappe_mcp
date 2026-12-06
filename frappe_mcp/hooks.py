@@ -281,7 +281,8 @@ website_redirects = [
 
 # adds WWW-Authenticate to 401s Frappe raises on the MCP endpoint before it runs
 before_request = ["frappe_mcp.oauth.before_request"]
-after_request = ["frappe_mcp.oauth.after_request"]
+# add_to_page puts the crenyaMCP desk chat on desk pages and takes Flow's launcher off them (v16)
+after_request = ["frappe_mcp.oauth.after_request", "frappe_mcp.desk_chat.add_to_page"]
 
 # write-safety rules for documents saved while an MCP tool runs (no-ops otherwise)
 doc_events = {

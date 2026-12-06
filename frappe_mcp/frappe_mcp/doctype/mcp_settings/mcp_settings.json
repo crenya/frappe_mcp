@@ -172,6 +172,26 @@
    "hidden": 1,
    "read_only": 1,
    "description": "Default write-blocked DocTypes already added once (one per line). Removed entries are not re-added."
+  },
+  {
+   "fieldname": "desk_chat_section",
+   "fieldtype": "Section Break",
+   "label": "Desk Chat"
+  },
+  {
+   "fieldname": "desk_chat",
+   "fieldtype": "Check",
+   "label": "Show crenyaMCP chat in the desk",
+   "default": "0",
+   "description": "Adds the crenyaMCP chat as a side panel in the ERPNext desk (Cmd/Ctrl+I) and as a full page at /crenyamcp. On Frappe v16 it replaces the built-in Flow assistant. People sign in to Crenya AI in the chat; the server holds no AI keys."
+  },
+  {
+   "fieldname": "desk_chat_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Desk Chat Roles",
+   "options": "MCP Allowed Role",
+   "depends_on": "desk_chat",
+   "description": "Leave empty to show the chat to everyone who may use MCP."
   }
  ],
  "doctype": "DocType",
@@ -182,7 +202,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-16 10:00:00.000000",
- "modified": "2026-11-30 12:00:00.000000",
+ "modified": "2026-12-06 12:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",
@@ -210,6 +230,9 @@
   "allow_run_action",
   "blocked_methods",
   "seeded_blocked_methods",
-  "seeded_write_blocked"
+  "seeded_write_blocked",
+  "desk_chat_section",
+  "desk_chat",
+  "desk_chat_roles"
  ]
 }

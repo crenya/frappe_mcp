@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import flt, getdate, today
+from frappe.utils import flt, formatdate, getdate, today
 
 from frappe_mcp import report_pdf
 from frappe_mcp.guards import ToolError
@@ -206,6 +206,32 @@ class TestReportPdf(FrappeTestCase):
 		self.assertAlmostEqual(data["figures"]["closing"], flt(expected), 2)
 		fig = data["figures"]
 		self.assertAlmostEqual(fig["opening"] + fig["debit"] - fig["credit"], fig["closing"], 2)
+
+	def test_running_balance_is_cumulative(self):
+		parties = [("customer", self.customer)] + ([("supplier", self.supplier)] if self.supplier else [])
+		for key, party in parties:
+			data = report_pdf.build_data(self.spec(**{"customer": None, key: party}))
+			balance = data["figures"]["opening"]
+			last = None
+			entries = [r for r in data["rows"] if r["kind"] == "row"]
+			self.assertTrue(entries)
+			for row in entries:
+				debit, credit, shown = (row["cells"][i]["raw"] for i in (3, 4, 5))
+				balance += flt(debit) - flt(credit)
+				self.assertAlmostEqual(shown, balance, 2)
+				last = shown
+			self.assertAlmostEqual(last, data["figures"]["closing"], 2)
+			# a month's subtotal shows that month's debits and credits and the balance at month end
+			subs = [i for i, r in enumerate(data["rows"]) if r["kind"] == "sub"]
+			for i in subs:
+				self.assertAlmostEqual(
+					data["rows"][i]["cells"][5]["raw"], data["rows"][i - 1]["cells"][5]["raw"], 2
+				)
+		html = report_pdf._render(
+			"modern.html", report_pdf._context(self.spec(), report_pdf.build_data(self.spec()))
+		)
+		self.assertNotIn("No Remarks", html)
+		self.assertNotIn('class="doc-period"', html)  # the period is printed once, in the party block
 
 	def test_receivables_equal_the_ar_report(self):
 		from erpnext.accounts.report.accounts_receivable.accounts_receivable import execute

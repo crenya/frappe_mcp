@@ -510,7 +510,7 @@ def _gl_filters(spec, party_name, currency):
 		party=[spec.party],
 		party_name=[party_name] if party_name else None,
 		presentation_currency=currency,
-		categorize_by="Group by Voucher (Consolidated)",
+		categorize_by="Categorize by Voucher (Consolidated)",
 		currency=None,
 		project=[],
 		show_opening_entries=0,
@@ -575,16 +575,20 @@ def _statement_data(spec):
 	rows = [blank_row("opening", _("Opening balance"), None, None, opening.get("balance"))]
 	months = {_month_key(r["posting_date"]) for r in entries}
 	run_debit = run_credit = 0.0
+	balance = flt(opening.get("balance"))  # running: opening plus the cumulative debit minus credit
 	current = None
-	for i, r in enumerate(entries):
+	for r in entries:
 		key = _month_key(r["posting_date"])
 		if len(months) > 1 and current is not None and key != current:
-			rows.append(_month_row(f, current, run_debit, run_credit, entries[i - 1].get("balance")))
+			rows.append(_month_row(f, current, run_debit, run_credit, balance))
 			run_debit = run_credit = 0.0
 		current = key
 		run_debit += flt(r.get("debit"))
 		run_credit += flt(r.get("credit"))
+		balance += flt(r.get("debit")) - flt(r.get("credit"))
 		details = r.get("remarks") or ""
+		if details.strip().lower() in ("no remarks", "-"):
+			details = ""
 		if r.get("bill_no"):
 			details = (details + " " if details else "") + _("Bill no {0}").format(r["bill_no"])
 		rows.append(
@@ -596,12 +600,12 @@ def _statement_data(spec):
 					_cell(details, ft="Text"),
 					f.amount(r.get("debit"), blank_zero=True),
 					f.amount(r.get("credit"), blank_zero=True),
-					f.amount(r.get("balance")),
+					f.amount(balance),
 				],
 			}
 		)
 	if len(months) > 1 and current is not None:
-		rows.append(_month_row(f, current, run_debit, run_credit, entries[-1].get("balance")))
+		rows.append(_month_row(f, current, run_debit, run_credit, balance))
 	rows.append(blank_row("total", _("Total"), total.get("debit"), total.get("credit"), total.get("balance")))
 	rows.append(
 		blank_row(

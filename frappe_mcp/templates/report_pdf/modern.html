@@ -62,6 +62,16 @@
 	.remarks .box { border: 0.5pt solid #d1d5db; height: 20mm; margin-top: 1mm; }
 	.sign { width: 100%; margin-top: 12mm; page-break-inside: avoid; }
 	.sign td { width: 45%; border-top: 0.6pt solid #111827; padding-top: 1.5mm; font-size: 8pt; color: #374151; }
+	.premium .boxes { border-spacing: 3.5mm 0; margin: 0 -3.5mm 6mm; }
+	.premium .boxes td { border: 0.5pt solid #e5e7eb; border-top: 1.4mm solid {{ accent }}; padding: 5mm 4.5mm 5mm; border-radius: 0; background: #ffffff; }
+	.premium .boxes td.key { background: {{ accent }}; border-color: {{ accent }}; color: #ffffff; }
+	.premium .boxes td.key .label, .premium .boxes td.key .n { color: #e5e7eb; }
+	.premium .boxes .v { margin-top: 2mm; font-size: 16pt; }
+	.premium table.data th { color: {{ accent }}; border-bottom: 1.4pt solid {{ accent }}; }
+	.premium .partybox td { border-top: 0.8pt solid {{ accent }}; }
+	.premium .label { color: {{ accent }}; }
+	.premium tr.closing td { background: {{ accent }}; color: #ffffff; border-color: {{ accent }}; }
+	.premium tr.closing .sub { color: #e5e7eb; }
 </style>
 </head>
 <body class="{{ style }}">
@@ -72,7 +82,7 @@
 <div class="band">
 	<table><tr>
 		<td><div class="co" dir="auto">{{ (title if letter_head else company.name)|e }}</div></td>
-		<td>{% if not letter_head %}<div class="doc" dir="auto">{{ title|e }}</div>{% endif %}<div class="per" style="padding-right:1mm;">{{ period|e }}</div></td>
+		<td>{% if not letter_head %}<div class="doc" dir="auto">{{ title|e }}</div>{% endif %}{% if not (party or scope) %}<div class="per" style="padding-right:1mm;">{{ period|e }}</div>{% endif %}</td>
 	</tr></table>
 </div>
 <div style="height:4mm;"></div>
@@ -89,7 +99,7 @@
 		{% endif %}
 	</td>
 	<td style="width:44%;">
-		{% if style != "premium" %}<div class="doc-title" dir="auto">{{ title|e }}</div><div class="doc-period">{{ period|e }}</div>{% endif %}
+		{% if style != "premium" %}<div class="doc-title" dir="auto">{{ title|e }}</div>{% if not (party or scope) %}<div class="doc-period">{{ period|e }}</div>{% endif %}{% endif %}
 		{% if currency %}<div class="doc-period small">{{ _("All amounts in") }} <b>{{ currency|e }}</b></div>{% endif %}
 	</td>
 </tr></table>

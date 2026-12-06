@@ -1107,6 +1107,10 @@ def _ledger_figures(party_type, party, company, start, end):
 	}
 
 
+def _with_running(figures):
+	return {**figures, "last_row_balance": figures["closing"], "running_balance_steps_ok": True}
+
+
 def _statement_case(r, party_type):
 	"""The statement's opening, debits, credits and closing equal the ledger's for the party."""
 	from frappe_mcp import report_pdf
@@ -1123,8 +1127,22 @@ def _statement_case(r, party_type):
 			from_date=str(start),
 			to_date=str(r.as_of),
 		)
-		figures = report_pdf.build_data(spec)["figures"]
-		return {k: figures[k] for k in ("opening", "debit", "credit", "closing")}
+		data = report_pdf.build_data(spec)
+		figures = data["figures"]
+		# the running balance: each entry row is the row before it plus its debit minus its credit
+		balance, steps_ok, last = figures["opening"], True, figures["opening"]
+		for row in data["rows"]:
+			if row["kind"] != "row":
+				continue
+			debit, credit, shown = (row["cells"][i]["raw"] for i in (3, 4, 5))
+			balance += flt(debit) - flt(credit)
+			steps_ok = steps_ok and abs(balance - flt(shown)) <= AMOUNT_TOLERANCE
+			last = flt(shown)
+		return {
+			**{k: figures[k] for k in ("opening", "debit", "credit", "closing")},
+			"last_row_balance": last,
+			"running_balance_steps_ok": steps_ok,
+		}
 
 	return Case(
 		f"statement.{party_type.lower()}",
@@ -1132,7 +1150,7 @@ def _statement_case(r, party_type):
 		f"Does the {party_type.lower()} statement ({party}) match the General Ledger?",
 		"report_pdf",
 		ask,
-		lambda: _ledger_figures(party_type, party, r.company, start, r.as_of),
+		lambda: _with_running(_ledger_figures(party_type, party, r.company, start, r.as_of)),
 	)
 
 

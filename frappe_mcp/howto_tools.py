@@ -7,6 +7,8 @@ asking user may do. When the app has an official guide page for the DocType, its
 (checked once and remembered, so sites without internet just leave it out).
 """
 
+from urllib.parse import quote, urlencode
+
 import frappe
 from frappe import _
 from frappe.utils import get_url
@@ -261,7 +263,85 @@ def _reports(doctype):
 	return out
 
 
-def how_to(*, doctype, name=None):
+# Desk steps every query report shares; the toolbar labels are Frappe's own (v15 and v16).
+REPORT_STEPS = [
+	"Open the report and set the filters at the top; it refreshes as you change them.",
+	"Print or PDF: Menu (⋯) > Print or PDF; choose the Letter Head and orientation in the dialog.",
+	"Excel or CSV: Menu (⋯) > Export, pick the format and whether to include the filters.",
+	"Another column: Menu (⋯) > Add Column; keep this layout as your own report with Menu (⋯) > Save.",
+]
+
+# Reports people reach for under another name, and what to use for the job.
+REPORT_NOTES = {
+	"General Ledger": [
+		"Statement of accounts: set Party Type (Customer, Supplier, Employee…) and Party, the From and To dates, "
+		"and Categorize by 'Categorize by Voucher (Consolidated)' to get one line per voucher with a running balance.",
+		"For many customers at once, emailed or as one PDF, use Process Statement Of Accounts.",
+	],
+	"Accounts Receivable": [
+		"Outstanding invoices with ageing as on the Report Date; set Party Type Customer and a Party for one "
+		"customer. Ageing Based On Due Date or Posting Date.",
+		"One line per customer with the ageing buckets: Accounts Receivable Summary.",
+	],
+	"Accounts Payable": [
+		"What you owe suppliers with ageing as on the Report Date; Accounts Payable Summary gives one line per supplier.",
+	],
+}
+RELATED = {"General Ledger": ["Process Statement Of Accounts"]}
+
+
+def _report_link(report, filters):
+	query = {k: v for k, v in (filters or {}).items() if isinstance(v, str | int | float) and v != ""}
+	return get_url(f"/app/query-report/{quote(report)}") + (f"?{urlencode(query)}" if query else "")
+
+
+def _how_to_report(report_name, filters=None):
+	from frappe_mcp.report_pdf import _find_report, _js_filters
+
+	name = _find_report(report_name)
+	report = frappe.get_doc("Report", name)
+	if report.ref_doctype:
+		check_doctype(report.ref_doctype, "read")
+	allowed = report.is_permitted()
+	roles = sorted({r.role for r in report.get("roles") or [] if r.role})
+	if not isinstance(filters, dict):
+		filters = {}
+	related = []
+	for dt in RELATED.get(name, []):
+		if frappe.db.exists("DocType", dt) and frappe.has_permission(dt, "read"):
+			related.append({"doctype": dt, "link": get_url(f"/app/{_slug(dt)}/new")})
+	module = report.module
+	return jsonable(
+		{
+			"report": name,
+			"type": report.report_type,
+			"module": module,
+			"app": frappe.db.get_value("Module Def", module, "app_name") if module else None,
+			"based_on": report.ref_doctype,
+			"you_can_run_it": allowed,
+			"roles_that_can_run_it": roles,
+			"link": _report_link(name, filters) if allowed else None,
+			"filters_it_takes": sorted(_js_filters(report)),
+			"steps": REPORT_STEPS if report.report_type != "Report Builder" else REPORT_STEPS[:3],
+			"notes": REPORT_NOTES.get(name, []),
+			"related": related,
+			"present_as": _(
+				"Teach the user to do it themselves in the desk: one line on which report, then numbered steps "
+				"with the exact menu names above and the filter values for their case, the link (with their "
+				"filters filled in) as a button, then the notes. If they may not run it, say which roles can. "
+				"Offer to make the file for them with report_pdf."
+			),
+		}
+	)
+
+
+def how_to(*, doctype=None, name=None, report_name=None, filters=None):
+	if report_name:
+		return _how_to_report(report_name, filters)
+	if not doctype:
+		raise ToolError(
+			_("Pass doctype (a form such as Sales Invoice) or report_name (such as General Ledger)")
+		)
 	meta = check_doctype(doctype, "read")
 	doctype = meta.name
 	slug = _slug(doctype)
@@ -328,8 +408,11 @@ HOWTO_TOOLS = {
 		"annotations": READ_ANNOTATIONS,
 		"title": "How To",
 		"description": (
-			"How to work with one DocType on THIS site (e.g. making an invoice, adding a supplier, how leave "
-			"is approved). Returns "
+			"How to do something yourself on THIS site. With doctype (e.g. making an invoice, adding a "
+			"supplier, how leave is approved), or with report_name for running a report by hand (a statement "
+			"of accounts from General Ledger, outstanding from Accounts Receivable): its link with the "
+			"filters filled in, the filters it takes, who may run it and the desk steps to print, export "
+			"with letter head. For a DocType it returns "
 			"direct links (new form, list, report view, a given document), the fields this site requires "
 			"including custom ones, the naming series, what must exist first, the active workflow with "
 			"who may approve each step, what the user may do, related reports, and the official guide page "
@@ -342,8 +425,19 @@ HOWTO_TOOLS = {
 					"description": "DocType the question is about, e.g. 'Sales Invoice'",
 				},
 				"name": {"type": "string", "description": "Optional: an existing document to link to"},
+				"report_name": {
+					"type": "string",
+					"description": (
+						"Instead of doctype: a report the user wants to run themselves, e.g. 'General Ledger' "
+						"(statement of accounts), 'Accounts Receivable' (outstanding)"
+					),
+				},
+				"filters": {
+					"type": "object",
+					"description": "With report_name: filter values to put in the link, e.g. {party_type, party, from_date, to_date, company}",
+				},
 			},
-			["doctype"],
+			[],
 		),
 	},
 }

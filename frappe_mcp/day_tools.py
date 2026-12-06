@@ -685,6 +685,30 @@ def _metric_alerts(user, as_of):
 	return items
 
 
+def _failed_schedules(user, as_of):
+	"""Scheduled reports of this user whose last send failed."""
+	rows = frappe.get_list(
+		"MCP Report Schedule",
+		filters={"user": user, "enabled": 1, "last_error": ["is", "set"]},
+		fields=["name", "title", "last_error"],
+		order_by="creation asc",
+	)
+	items = []
+	for r in rows:
+		item = _item(
+			"Reports",
+			"report_schedule_failed",
+			_("Scheduled report {0} failed: {1}").format(r.title, r.last_error),
+			1,
+			"medium",
+			_("Why did my scheduled report {0} fail, and how do I fix it?").format(r.title),
+			actions=[_open(_("Open the schedule"), f"/app/mcp-report-schedule/{r.name}")],
+		)
+		item["ref"] = r.name
+		items.append(item)
+	return items
+
+
 def _list_open(doctype, filters):
 	return f"/app/{doctype.lower().replace(' ', '-')}?" + urlencode(
 		{k: json.dumps(v) if isinstance(v, list) else v for k, v in filters.items()}
@@ -817,6 +841,7 @@ CHECKS = (
 	(_late_deliveries, ("Sales Order",), ()),
 	(_bank_unreconciled, ("Bank Transaction",), ()),
 	(_metric_alerts, ("MCP Metric Alert",), ()),
+	(_failed_schedules, ("MCP Report Schedule",), ()),
 	(_doc_status, (), ()),
 )
 

@@ -57,6 +57,8 @@ from frappe_mcp.master_tools import MASTER_TOOLS
 from frappe_mcp.metric_alerts import METRIC_TOOLS
 from frappe_mcp.people_tools import PEOPLE_TOOLS
 from frappe_mcp.playbooks import PLAYBOOK_TOOLS
+from frappe_mcp.report_delivery import DELIVERY_TOOLS
+from frappe_mcp.report_pdf import REPORT_FILE_TOOLS
 from frappe_mcp.sales_tools import SALES_TOOLS
 from frappe_mcp.search_tools import SEARCH_TOOLS
 from frappe_mcp.settings import get_settings
@@ -811,6 +813,8 @@ TOOLS.update(MASTER_TOOLS)
 TOOLS.update(HOWTO_TOOLS)
 TOOLS.update(SUMMARY_TOOLS)
 TOOLS.update(METRIC_TOOLS)
+TOOLS.update(REPORT_FILE_TOOLS)
+TOOLS.update(DELIVERY_TOOLS)
 
 
 def is_available(spec):

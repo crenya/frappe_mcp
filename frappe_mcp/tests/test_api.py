@@ -226,7 +226,9 @@ class TestMCPEndpoint(FrappeTestCase):
 				tool["annotations"]["readOnlyHint"], TOOLS[tool["name"]]["annotations"]["readOnlyHint"]
 			)
 			# only save_agent_report reaches outside the site (it emails the report)
-			self.assertIs(tool["annotations"]["openWorldHint"], tool["name"] == "save_agent_report")
+			self.assertIs(
+				tool["annotations"]["openWorldHint"], tool["name"] in ("save_agent_report", "email_report")
+			)
 			self.assertTrue(tool["annotations"]["title"])
 			for path in _untyped(tool["inputSchema"]):
 				self.fail(f"{tool['name']}: parameter {path} has no type")

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+	body { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: #000; }
+	h2 { text-align: center; margin: 2mm 0; font-size: 15pt; text-transform: uppercase; }
+	h4, h5 { text-align: center; margin: 1mm 0; }
+	table { width: 100%; border-collapse: collapse; }
+	thead { display: table-header-group; }
+	tr { page-break-inside: avoid; }
+	th, td { border: 0.6pt solid #000; padding: 1.2mm 1.6mm; font-size: 8pt; vertical-align: top; word-wrap: break-word; }
+	th { background: #f0f0f0; }
+	.right { text-align: right; }
+	tr.total td, tr.closing td, tr.opening td, tr.sub td { font-weight: bold; }
+	.sub { font-size: 7pt; color: #444; }
+	.letter-head img { max-width: 100%; }
+</style>
+</head>
+<body>
+{% include "frappe_mcp/templates/report_pdf/header.html" %}
+<div id="footer-html" class="visible-pdf"><div class="letter-head-footer">{% if letter_head and letter_head.footer %}{{ letter_head.footer }}{% endif %}
+	<div style="text-align:right; font-size:7pt;">{{ _("Page") }} <span class="page"></span> {{ _("of") }} <span class="topage"></span></div></div></div>
+<h2 dir="auto">{{ title|e }}</h2>
+<h4 dir="auto">{% if party %}{{ party.name|e }}{% elif scope %}{{ scope|e }}{% else %}{{ company.name|e }}{% endif %}</h4>
+{% if party and party.tax %}<h5>{% for t in party.tax %}{{ t.label|e }}: {{ t.value|e }} {% endfor %}</h5>{% endif %}
+<h5>{{ period|e }}{% if currency %} &middot; {{ currency|e }}{% endif %}</h5>
+<br>
+{% include "frappe_mcp/templates/report_pdf/table.html" %}
+{% if ageing %}
+<h4 style="margin-top:5mm;">{{ _("Ageing (days overdue)") }}</h4>
+<table><tr>{% for l in ageing.labels %}<th>{{ l|e }}</th>{% endfor %}<th>{{ _("Total") }}</th></tr>
+<tr>{% for v in ageing.amounts %}<td class="right">{{ v|e }}</td>{% endfor %}<td class="right">{{ ageing.total|e }}</td></tr></table>
+{% endif %}
+</body>
+</html>

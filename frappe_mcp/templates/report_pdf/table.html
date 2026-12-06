@@ -1,0 +1,21 @@
+<table class="data{% if dense %} dense{% endif %}{% if dense == 2 %} denser{% endif %}">
+	<colgroup>{% for c in columns %}<col style="width:{{ c.pct }}%">{% endfor %}</colgroup>
+	<thead>
+		<tr>
+			{% for c in columns %}<th class="{{ c.align }}">{{ c.label|e }}{% if c.ft == "Currency" and currency %}<span class="cur"> {{ currency|e }}</span>{% endif %}</th>{% endfor %}
+		</tr>
+	</thead>
+	<tbody>
+		{% for r in rows %}
+		<tr class="{{ r.kind }}">
+			{% for cell in r.cells %}
+			{% set c = columns[loop.index0] %}
+			{% if not (r.span and loop.index0 > 0 and loop.index0 < r.span) %}
+			<td class="{{ c.align }}{% if c.align == 'right' or cell.ft == 'Date' %} num{% endif %}"{% if r.span and loop.first %} colspan="{{ r.span }}"{% endif %}{% if c.align == 'left' and cell.ft != 'Date' %} dir="auto"{% endif %}{% if loop.first and r.indent %} style="padding-left: {{ 2 + r.indent * 4 }}mm"{% endif %}>{{ cell.v|e }}{% if cell.sub %}<div class="sub">{{ cell.sub|e }}</div>{% endif %}</td>
+			{% endif %}
+			{% endfor %}
+		</tr>
+		{% endfor %}
+	</tbody>
+</table>
+{% if truncated %}<p class="note">{{ truncated|e }}</p>{% endif %}

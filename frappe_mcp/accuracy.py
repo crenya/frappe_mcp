@@ -1074,6 +1074,131 @@ def _compare_case(r, id, question, doctype, by, current, previous=None, child=No
 	return case
 
 
+def _top_party(party_type, company):
+	rows = frappe.db.sql(
+		"""select party from `tabGL Entry` where party_type = %(t)s and company = %(c)s and is_cancelled = 0
+		group by party order by count(*) desc limit 1""",
+		{"t": party_type, "c": company},
+	)
+	return rows[0][0] if rows else None
+
+
+def _ledger_figures(party_type, party, company, start, end):
+	"""Opening, debits, credits and closing of a party's ledger by plain sums over the GL Entry table."""
+	opening = _amount(
+		"""select sum(debit - credit) from `tabGL Entry` where party_type = %(t)s and party = %(p)s
+		and company = %(c)s and is_cancelled = 0 and posting_date < %(s)s""",
+		t=party_type,
+		p=party,
+		c=company,
+		s=start,
+	)
+	debit, credit = frappe.db.sql(
+		"""select coalesce(sum(debit), 0), coalesce(sum(credit), 0) from `tabGL Entry`
+		where party_type = %(t)s and party = %(p)s and company = %(c)s and is_cancelled = 0
+		and posting_date between %(s)s and %(e)s""",
+		{"t": party_type, "p": party, "c": company, "s": start, "e": end},
+	)[0]
+	return {
+		"opening": opening,
+		"debit": flt(debit),
+		"credit": flt(credit),
+		"closing": opening + flt(debit) - flt(credit),
+	}
+
+
+def _statement_case(r, party_type):
+	"""The statement's opening, debits, credits and closing equal the ledger's for the party."""
+	from frappe_mcp import report_pdf
+
+	party = _top_party(party_type, r.company)
+	start = report_pdf._year_start(r.as_of, r.company)
+
+	def ask():
+		spec = report_pdf.resolve(
+			kind="statement",
+			party_type=party_type,
+			party=party,
+			company=r.company,
+			from_date=str(start),
+			to_date=str(r.as_of),
+		)
+		figures = report_pdf.build_data(spec)["figures"]
+		return {k: figures[k] for k in ("opening", "debit", "credit", "closing")}
+
+	return Case(
+		f"statement.{party_type.lower()}",
+		"report files",
+		f"Does the {party_type.lower()} statement ({party}) match the General Ledger?",
+		"report_pdf",
+		ask,
+		lambda: _ledger_figures(party_type, party, r.company, start, r.as_of),
+	)
+
+
+def _outstanding_case(r, kind):
+	"""Receivables / payables totals equal the Accounts Receivable / Payable report's."""
+	from frappe_mcp import report_pdf
+
+	customers = kind == "receivables"
+
+	def report_total():
+		spec = frappe._dict(
+			company=r.company,
+			to_date=r.as_of,
+			party_type="Customer" if customers else "Supplier",
+			party=None,
+		)
+		rows = report_pdf._ageing_rows(spec)
+		return {
+			"outstanding": sum(flt(x.get("outstanding")) for x in rows),
+			**report_pdf._buckets(rows),
+		}
+
+	def ask():
+		spec = report_pdf.resolve(kind=kind, company=r.company, to_date=str(r.as_of))
+		f = report_pdf.build_data(spec)["figures"]
+		return {k: f[k] for k in ("outstanding", "not_due", "1_30", "31_60", "61_90", "over_90")}
+
+	return Case(
+		f"{kind}.file_totals",
+		"report files",
+		f"Do the {kind} file's totals match the ageing report?",
+		"report_pdf",
+		ask,
+		report_total,
+	)
+
+
+def _report_file_cases(r):
+	from frappe_mcp import report_pdf
+
+	if not frappe.db.exists("Report", "General Ledger"):
+		return []
+	cases = []
+	for party_type in ("Customer", "Supplier"):
+		if _top_party(party_type, r.company):
+			cases.append(_statement_case(r, party_type))
+	cases.append(_outstanding_case(r, "receivables"))
+	cases.append(_outstanding_case(r, "payables"))
+
+	def invoices_ask():
+		spec = report_pdf.resolve(kind="receivables", company=r.company, to_date=str(r.as_of))
+		return report_pdf.build_data(spec)["figures"]["invoices"]
+
+	cases.append(
+		Case(
+			"receivables.file_vs_summary",
+			"report files",
+			"Do the open invoices in the receivables file match receivables_summary?",
+			"receivables_summary",
+			invoices_ask,
+			lambda: flt(r.receivable_totals().get("outstanding")),
+		)
+	)
+	return cases
+
+
 def _compare_cases(r):
 	"""Months are taken from the latest day the company has documents on or before as_of, so a site
 	whose last invoice is weeks old is still compared over periods that hold data."""
@@ -1169,6 +1294,7 @@ def build_cases(company, as_of):
 		*_basis_cases(r),
 		*_dashboard_cases(r),
 		*_compare_cases(r),
+		*_report_file_cases(r),
 	]
 
 

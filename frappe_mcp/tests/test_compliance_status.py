@@ -239,6 +239,7 @@ class TestSideCar(FrappeTestCase):
 				),
 			]
 
+		rec["latest_field"] = "is_latest"
 		with patch.object(compliance_status, "query", fake_query):
 			rows, listing = compliance_status.rows_for(rec, "problem")
 		self.assertEqual([r["name"] for r in rows], ["SINV-1"])
@@ -247,3 +248,66 @@ class TestSideCar(FrappeTestCase):
 		self.assertIn(["invoice_doctype", "=", "Sales Invoice"], seen[0][1])
 		self.assertIn(["docstatus", "=", 1], seen[1][1])
 		self.assertEqual(listing[0], "Extra Status Log")
+
+
+class TestHistoryLog(FrappeTestCase):
+	"""A side-car table with no latest flag: a document counts by its most recent row only. ToDo
+	(a type field, a link and a Select) stands in for a log, in the real database."""
+
+	def _log(self, ref, status, minutes_ago):
+		todo = frappe.get_doc(
+			{
+				"doctype": "ToDo",
+				"description": "_mcp history log",
+				"status": status,
+			}
+		)
+		todo.insert()
+		frappe.db.set_value(
+			"ToDo",
+			todo.name,
+			{"reference_type": "Sales Invoice", "reference_name": ref},
+			update_modified=False,
+		)
+		when = frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-minutes_ago)
+		frappe.db.set_value("ToDo", todo.name, "creation", when, update_modified=False)
+		self.made.append(todo.name)
+		return todo.name
+
+	def setUp(self):
+		self.made = []
+
+	def _rec(self):
+		return {
+			"doctype": "ToDo",
+			"field": "status",
+			"link_field": "reference_name",
+			"type_field": "reference_type",
+			"latest_field": None,
+			"parent_doctype": "Sales Invoice",
+			"problem_values": ["Cancelled"],
+		}
+
+	def latest(self):
+		since = add_days(getdate(today()), -30)
+		found = compliance_status._latest_rows(self._rec(), ["Cancelled"], since, None, "Sales Invoice")
+		return [n for n in found if n in self.made]
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_rejected_then_accepted_is_not_a_problem(self):
+		self._log("_MCP-INV-1", "Cancelled", 60)
+		self._log("_MCP-INV-1", "Closed", 10)
+		self.assertEqual(self.latest(), [])
+
+	def test_accepted_then_rejected_is_one_problem(self):
+		self._log("_MCP-INV-2", "Closed", 60)
+		bad = self._log("_MCP-INV-2", "Cancelled", 10)
+		self.assertEqual(self.latest(), [bad])
+
+	def test_each_document_is_judged_on_its_own_rows(self):
+		self._log("_MCP-INV-3", "Cancelled", 60)
+		self._log("_MCP-INV-3", "Closed", 10)
+		bad = self._log("_MCP-INV-4", "Cancelled", 30)
+		self.assertEqual(self.latest(), [bad])

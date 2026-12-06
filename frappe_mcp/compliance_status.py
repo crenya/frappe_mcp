@@ -277,6 +277,12 @@ def rows_for(rec, kind, as_of=None):
 	if rec["latest_field"]:
 		filters.append([rec["latest_field"], "=", 1])
 		listing_filters[rec["latest_field"]] = 1
+	else:
+		# a log keeps history: a document counts by its most recent row only
+		latest = _latest_rows(rec, values, since, cutoff if timing else None, parent)
+		if not latest:
+			return [], (side, listing_filters)
+		filters.append(["name", "in", latest])
 	rows = query(side, filters, ["name", field, "creation", rec["link_field"]], "creation asc")
 	names = list({r.get(rec["link_field"]) for r in rows if r.get(rec["link_field"])})
 	parents = (
@@ -302,6 +308,24 @@ def rows_for(rec, kind, as_of=None):
 		],
 		(side, listing_filters),
 	)
+
+
+def _latest_rows(rec, values, since, cutoff, parent):
+	"""Names of the rows in one of `values` that are the most recent for their document (greatest
+	creation, then name), found in SQL: no later row of the same link (and type) exists. The choice
+	of rows is plain SQL; the rows are then read again through the user's permissions."""
+	side, link, kind = rec["doctype"], rec["link_field"], rec["type_field"]
+	params = {"values": tuple(values), "since": since, "parent": parent, "cutoff": cutoff}
+	sql = f"""select t.name from `tab{side}` t
+		where t.`{rec["field"]}` in %(values)s and t.creation >= %(since)s
+		{"and t.creation < %(cutoff)s" if cutoff else ""}
+		{f"and t.`{kind}` = %(parent)s" if kind else ""}
+		and not exists (
+			select 1 from `tab{side}` n
+			where n.`{link}` = t.`{link}` {f"and n.`{kind}` = t.`{kind}`" if kind else ""}
+			and (n.creation > t.creation or (n.creation = t.creation and n.name > t.name))
+		)"""
+	return [r[0] for r in frappe.db.sql(sql, params)]
 
 
 def attention(as_of=None):

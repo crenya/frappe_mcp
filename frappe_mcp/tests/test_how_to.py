@@ -140,3 +140,43 @@ class TestHowTo(FrappeTestCase):
 		with fake_cache, patch.object(requests, "head", side_effect=requests.ConnectionError()):
 			self.assertIsNone(howto_tools._official_guide("erpnext", "Sales Invoice"))
 		self.assertIsNone(howto_tools._official_guide("my_custom_app", "Thing"))
+
+
+class TestHowToReport(FrappeTestCase):
+	def setUp(self):
+		frappe.set_user("Administrator")
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def test_statement_from_general_ledger(self):
+		out = call_tool(
+			"how_to",
+			{
+				"report_name": "general ledger",
+				"filters": {"party_type": "Customer", "party": "C 1", "company": "X"},
+			},
+		)
+		self.assertEqual(out["report"], "General Ledger")
+		self.assertTrue(out["you_can_run_it"])
+		self.assertIn(
+			"/app/query-report/General%20Ledger?party_type=Customer&party=C+1&company=X", out["link"]
+		)
+		self.assertIn("party", out["filters_it_takes"])
+		self.assertTrue(any("Categorize by Voucher (Consolidated)" in n for n in out["notes"]))
+		self.assertTrue(any("Print or PDF" in s for s in out["steps"]))
+
+	def test_unknown_report_suggests(self):
+		with self.assertRaises(ToolError) as e:
+			call_tool("how_to", {"report_name": "General Ledgr"})
+		self.assertIn("not found", str(e.exception))
+
+	def test_needs_doctype_or_report(self):
+		with self.assertRaises(ToolError):
+			call_tool("how_to", {})
+
+	def test_report_the_user_may_not_run(self):
+		with patch("frappe.core.doctype.report.report.Report.is_permitted", return_value=False):
+			out = call_tool("how_to", {"report_name": "Accounts Receivable"})
+		self.assertFalse(out["you_can_run_it"])
+		self.assertIsNone(out["link"])

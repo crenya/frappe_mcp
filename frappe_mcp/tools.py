@@ -20,6 +20,7 @@ from frappe_mcp.attachments import ATTACHMENT_TOOLS
 from frappe_mcp.basis import answer_basis
 from frappe_mcp.business_tools import BUSINESS_TOOLS
 from frappe_mcp.buying_tools import BUYING_TOOLS
+from frappe_mcp.dashboard_tools import DASHBOARD_TOOLS
 from frappe_mcp.day_tools import DAY_TOOLS
 from frappe_mcp.guards import (
 	NON_DATA_FIELDTYPES,
@@ -781,6 +782,7 @@ TOOLS.update(BUYING_TOOLS)
 TOOLS.update(SUPPORT_TOOLS)
 TOOLS.update(HR_TOOLS)
 TOOLS.update(DAY_TOOLS)
+TOOLS.update(DASHBOARD_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)

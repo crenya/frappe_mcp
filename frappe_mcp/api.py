@@ -71,6 +71,8 @@ INSTRUCTIONS = (
 	"document, pass values.modified from get_document to update_document. Switch the user's morning "
 	"summary email with morning_summary when they ask for a daily summary or to stop it. For a "
 	"scheduled agent run, follow get_agent_task and finish with one save_agent_report call. "
+	'For "how is the business doing" or "show me the dashboard", call business_dashboard and present its '
+	"cards as a stats block and its charts as chart blocks, copying each basis. "
 	"When the user asks to be told when a number passes a level, call follow_metric add with the same "
 	"filters you used to read the number, then confirm what it set up; alerts arrive by email and on "
 	"Today, so never promise push notifications. "

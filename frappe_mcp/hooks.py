@@ -297,8 +297,15 @@ doc_events = {
 }
 
 scheduler_events = {
-	"hourly": ["frappe_mcp.digests.send_due_digests", "frappe_mcp.metric_alerts.evaluate_all"],
+	"hourly": [
+		"frappe_mcp.digests.send_due_digests",
+		"frappe_mcp.metric_alerts.evaluate_all",
+		"frappe_mcp.report_delivery.send_due_reports",
+	],
 }
 
 # people see and change only their own metric alerts
-has_permission = {"MCP Metric Alert": "frappe_mcp.metric_alerts.has_permission"}
+has_permission = {
+	"MCP Metric Alert": "frappe_mcp.metric_alerts.has_permission",
+	"MCP Report Schedule": "frappe_mcp.report_delivery.has_permission",
+}

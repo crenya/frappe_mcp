@@ -1,0 +1,12 @@
+<div id="footer-html" class="visible-pdf">
+	<div class="letter-head-footer" style="font-family: {{ fonts }};">
+		{% if letter_head and letter_head.footer %}<div class="lh-footer">{{ letter_head.footer }}</div>{% endif %}
+		<table class="foot" style="width:100%; border-top: 0.5pt solid #d1d5db; font-size: 7pt; color: #6b7280; margin-top: 2mm; padding-top: 1mm;">
+			<tr>
+				<td style="width:34%; text-align:left;">{{ _("Generated") }} {{ generated|e }}</td>
+				<td style="width:36%; text-align:center;">{{ title|e }}{% if party %} &middot; <span dir="auto">{{ party.name|e }}</span>{% endif %}</td>
+				<td style="width:30%; text-align:right;">{{ _("Page") }} <span class="page"></span> {{ _("of") }} <span class="topage"></span></td>
+			</tr>
+		</table>
+	</div>
+</div>

@@ -101,6 +101,14 @@
    "description": "Master switch for write tools and run_action. Off by default."
   },
   {
+   "fieldname": "allow_email_reports",
+   "fieldtype": "Check",
+   "label": "Allow Emailing Reports",
+   "default": "1",
+   "depends_on": "allow_write",
+   "description": "Lets the assistant email a statement or report to a customer or anyone the user names (email_report). Needs Allow Write; on by default when writes are on. Sending data outside is separate from changing documents, so it can be switched off alone."
+  },
+  {
    "fieldname": "write_mode",
    "fieldtype": "Select",
    "label": "Write Mode",
@@ -193,6 +201,7 @@
   "seeded_playbooks",
   "write_section",
   "allow_write",
+  "allow_email_reports",
   "write_mode",
   "max_document_amount",
   "tag_mcp_documents",

@@ -142,7 +142,18 @@ class TestAccuracyCheck(FrappeTestCase):
 			self.assertEqual(set(c), {"id", "area", "question", "tool", "got", "expected", "ok", "note"})
 		self.assertEqual(
 			{c["area"] for c in out["cases"]},
-			{"sales", "receivables", "payables", "cash", "stock", "buying", "basis", "dashboard", "compare"},
+			{
+				"sales",
+				"receivables",
+				"payables",
+				"cash",
+				"stock",
+				"buying",
+				"basis",
+				"dashboard",
+				"compare",
+				"report files",
+			},
 		)
 
 	def test_the_seeded_figures_are_in_the_answers(self):

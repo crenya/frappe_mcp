@@ -15,6 +15,9 @@ def after_install():
 
 def after_migrate():
 	ensure_defaults()
+	from frappe_mcp.compliance_status import clear_cache
+
+	clear_cache()
 
 
 def ensure_defaults():

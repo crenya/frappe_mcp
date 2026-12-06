@@ -20,6 +20,8 @@ from frappe_mcp.attachments import ATTACHMENT_TOOLS
 from frappe_mcp.basis import answer_basis
 from frappe_mcp.business_tools import BUSINESS_TOOLS
 from frappe_mcp.buying_tools import BUYING_TOOLS
+from frappe_mcp.compare_tools import COMPARE_TOOLS
+from frappe_mcp.compliance_status import COMPLIANCE_TOOLS
 from frappe_mcp.dashboard_tools import DASHBOARD_TOOLS
 from frappe_mcp.day_tools import DAY_TOOLS
 from frappe_mcp.guards import (
@@ -377,8 +379,20 @@ def _aggregate_select(function, column, alias, qualified):
 
 
 def aggregate(
-	*, doctype, metrics, group_by=None, filters=None, order_by=None, limit=None, period=None, child=None
+	*,
+	doctype,
+	metrics,
+	group_by=None,
+	filters=None,
+	order_by=None,
+	limit=None,
+	period=None,
+	child=None,
+	row_cap=None,
 ):
+	# row_cap is for other tools of this app that need every group (never in the input schema, so a
+	# client cannot send it); the tool itself stays capped by MCP Settings
+
 	meta = check_doctype(doctype)
 	doctype = meta.name
 	_not_single(meta)
@@ -452,7 +466,7 @@ def aggregate(
 			for fieldname in reference_fields(child_meta):
 				filters.append([child_meta.name, fieldname, "not in", blocked])
 	allowed_order = set(aliases) | ({group_key} if group_key is not None else set())
-	limit = clamp_limit(limit)
+	limit = clamp_limit(limit) if row_cap is None else max(1, min(int(limit or row_cap), row_cap))
 	extra = {"child": child, "child_doctype": child_meta.name} if child_meta else {}
 	if period is not None:
 		rows = frappe.get_list(
@@ -783,6 +797,8 @@ TOOLS.update(SUPPORT_TOOLS)
 TOOLS.update(HR_TOOLS)
 TOOLS.update(DAY_TOOLS)
 TOOLS.update(DASHBOARD_TOOLS)
+TOOLS.update(COMPARE_TOOLS)
+TOOLS.update(COMPLIANCE_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)

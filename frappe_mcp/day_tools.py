@@ -11,15 +11,17 @@ from urllib.parse import urlencode
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, date_diff, flt, fmt_money, getdate
+from frappe.utils import add_days, add_to_date, date_diff, flt, fmt_money, getdate, now_datetime
 
 from frappe_mcp.business_tools import _as_of, query
+from frappe_mcp.compliance_status import FINANCIAL, WAITING_HOURS, WINDOW_DAYS, discover, rows_for
 from frappe_mcp.guards import ToolError, clamp_limit
 from frappe_mcp.utils import jsonable, schema
 from frappe_mcp.write_tools import READ_ANNOTATIONS
 
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 RECORDS_PER_ITEM = 5
+MAX_STATUS_ITEMS = 10
 
 
 def _item(department, key, title, count, severity, prompt, records=(), detail=None, actions=(), amount=None):
@@ -689,79 +691,68 @@ def _list_open(doctype, filters):
 	)
 
 
-def _readiness_item(key, title, filters, rows, prompt, detail, label):
-	return _item(
-		"Accounts",
-		key,
+def _plural(doctype, count):
+	if count == 1:
+		return doctype
+	return f"{doctype[:-1]}ies" if doctype.endswith("y") else f"{doctype}s"
+
+
+def _status_item(rec, kind, rows, listing, as_of):
+	parent = rec["parent_doctype"]
+	shown = sorted({r["value"] for r in rows if r["value"]})
+	title = _("{0} {1}: {2} is {3} ({4})").format(
+		len(rows),
+		_plural(parent, len(rows)),
+		rec["label"],
+		_(" or ").join(shown),
+		rec["app_title"] or _("this site's own field"),
+	)
+	problem = kind == "problem"
+	oldest = getdate(rows[0]["date"]) if rows[0]["date"] else None
+	item = _item(
+		"Accounts" if parent in FINANCIAL else frappe.get_meta(parent).module,
+		f"doc_status_{kind}:{parent}:{rec['field']}",
 		title,
 		len(rows),
-		"medium",
-		prompt,
-		[_ref("Sales Invoice", r.name, f"{r.customer} · {r.name}") for r in rows],
-		detail,
-		[_open(label, _list_open("Sales Invoice", filters))],
-	)
-
-
-def _einvoice_not_generated(user, as_of):
-	"""India Compliance: submitted invoices from the last 30 days whose e-invoice is still pending or
-	failed. Left out on sites without that field."""
-	if not frappe.get_meta("Sales Invoice").has_field("einvoice_status"):
-		return []
-	since = add_days(as_of, -30)
-	rows = query(
-		"Sales Invoice",
+		"high" if problem else "medium",
+		_("Which {0} have {1} {2}, and why? Group by party.").format(
+			_plural(parent, 2), rec["label"], _(" or ").join(shown)
+		),
 		[
-			["docstatus", "=", 1],
-			["einvoice_status", "in", ["Pending", "Failed"]],
-			["posting_date", ">=", since],
+			_ref(parent, r["name"], f"{r['party']} \u00b7 {r['name']}" if r["party"] else r["name"])
+			for r in rows
 		],
-		["name", "customer", "posting_date", "einvoice_status"],
-		"posting_date asc",
+		(
+			_("Last {0} days; oldest {1}").format(WINDOW_DAYS, oldest)
+			if problem
+			else _("Still waiting after {0} hours; oldest {1}").format(WAITING_HOURS, oldest)
+		),
+		[_open(_("Open the list"), _list_open(*listing))],
 	)
-	if not rows:
-		return []
-	failed = sum(1 for r in rows if r.einvoice_status == "Failed")
-	return [
-		_readiness_item(
-			"einvoice_pending",
-			_("{0} sales invoices have no e-invoice yet").format(len(rows)),
-			{
-				"docstatus": 1,
-				"einvoice_status": ["in", ["Pending", "Failed"]],
-				"posting_date": [">=", str(since)],
-			},
-			rows,
-			_("Which sales invoices from the last 30 days still need an e-invoice? Group by customer."),
-			_("{0} failed").format(failed) if failed else _("Generate them before the filing deadline"),
-			_("Open the invoices"),
-		)
-	]
+	item["ref"] = f"{rec['doctype']}:{rec['field']}"
+	return item
 
 
-def _ewaybill_pending(user, as_of):
-	"""India Compliance: submitted invoices whose e-way bill is still pending."""
-	if not frappe.get_meta("Sales Invoice").has_field("e_waybill_status"):
-		return []
-	rows = query(
-		"Sales Invoice",
-		[["docstatus", "=", 1], ["e_waybill_status", "=", "Pending"]],
-		["name", "customer", "posting_date"],
-		"posting_date asc",
-	)
-	if not rows:
-		return []
-	return [
-		_readiness_item(
-			"ewaybill_pending",
-			_("{0} sales invoices have an e-way bill pending").format(len(rows)),
-			{"docstatus": 1, "e_waybill_status": "Pending"},
-			rows,
-			_("Which sales invoices still need an e-way bill? Group by customer."),
-			_("Oldest from {0}").format(rows[0].posting_date),
-			_("Open the invoices"),
-		)
-	]
+def _doc_status(user, as_of):
+	"""Compliance and integration statuses found on this site (see compliance_status): one item per
+	status field with submitted documents in a problem status in the last 30 days, or still waiting
+	after 24 hours. Nothing here names an app or a country."""
+	items = []
+	for rec in discover():
+		if not (_exists(rec["parent_doctype"], rec["doctype"])):
+			continue
+		for kind in ("problem", "waiting"):
+			if not rec[f"{kind}_values"]:
+				continue
+			try:
+				rows, listing = rows_for(rec, kind, as_of)
+			except (ToolError, frappe.PermissionError):
+				frappe.clear_last_message()
+				continue  # a DocType this user may not read
+			if rows:
+				items.append(_status_item(rec, kind, rows, listing, as_of))
+	items.sort(key=lambda i: (SEVERITY_ORDER[i["severity"]], -i["count"]))
+	return items[:MAX_STATUS_ITEMS]
 
 
 def _default_actions():
@@ -826,8 +817,7 @@ CHECKS = (
 	(_late_deliveries, ("Sales Order",), ()),
 	(_bank_unreconciled, ("Bank Transaction",), ()),
 	(_metric_alerts, ("MCP Metric Alert",), ()),
-	(_einvoice_not_generated, ("Sales Invoice",), ()),
-	(_ewaybill_pending, ("Sales Invoice",), ()),
+	(_doc_status, (), ()),
 )
 
 
@@ -936,7 +926,8 @@ DAY_TOOLS = {
 			"structure, holiday lists ending), support tickets past SLA or unassigned or assigned to them, "
 			"late purchase orders and sales deliveries, stock to reorder, draft bills with lines missing an "
 			"item, drafts left unfinished and unreconciled bank transactions, crossed metric alerts the user follows and, on sites "
-			"with India Compliance, sales invoices without an e-invoice or with an e-way bill pending. Items come most urgent first, "
+			"and, from whatever tax or e-invoicing apps and custom fields the site has, submitted documents whose integration or compliance status is failed or rejected, or still pending after a day. "
+			"Items come most urgent first, "
 			"each with a ready follow-up prompt and fix buttons (actions: {label, do} for a step to carry "
 			"out, {label, open} to open a page on the site)."
 		),

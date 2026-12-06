@@ -937,6 +937,211 @@ def _dashboard_cases(r):
 	return cases
 
 
+# ------------------------------------------------------------------ why did it change
+
+
+def _span_days(start, end):
+	return (end - start).days + 1
+
+
+def _sql_groups(doctype, company, start, end, date_field, key, child=None, amount="base_net_total"):
+	"""{key: amount} of submitted documents between two dates, by plain SQL: the parent's `key`
+	column, or a child table's (`child` is its DocType, joined on parent), summing `amount`."""
+	table = f"`tab{doctype}`"
+	if child:
+		sql = f"""select c.`{key}`, sum(c.`{amount}`) from {table} p join `tab{child}` c on c.parent = p.name
+			where p.docstatus = 1 and p.company = %(company)s and p.`{date_field}` between %(start)s and %(end)s
+			group by c.`{key}`"""
+	else:
+		sql = f"""select `{key}`, sum(`{amount}`) from {table}
+			where docstatus = 1 and company = %(company)s and `{date_field}` between %(start)s and %(end)s
+			group by `{key}`"""
+	rows = frappe.db.sql(sql, {"company": company, "start": start, "end": end})
+	return {(k or ""): flt(v) for k, v in rows}
+
+
+def _sql_totals(doctype, company, start, end, date_field):
+	"""(total, documents that are not returns) of the period; returns subtract from the total."""
+	total = _amount(
+		f"""select sum(base_net_total) from `tab{doctype}`
+		where docstatus = 1 and company = %(company)s and `{date_field}` between %(start)s and %(end)s""",
+		company=company,
+		start=start,
+		end=end,
+	)
+	count = _value(
+		f"""select count(*) from `tab{doctype}`
+		where docstatus = 1 and company = %(company)s and is_return = 0
+		and `{date_field}` between %(start)s and %(end)s""",
+		company=company,
+		start=start,
+		end=end,
+	)
+	return total, int(count or 0)
+
+
+def _compare_case(r, id, question, doctype, by, current, previous=None, child=None, limit=5):
+	"""A compare_periods answer against SQL over the base tables: both totals and counts, the change,
+	every listed driver's own figures, and that the lists are the biggest movers (names tied at a
+	cut-off may come in either order)."""
+	c = r.company
+	date_field = "posting_date" if doctype.endswith("Invoice") else "transaction_date"
+	start, end = current
+	if previous is None:
+		previous = (add_days(start, -_span_days(start, end)), add_days(start, -1))
+	args = {
+		"doctype": doctype,
+		"by": by,
+		"company": c,
+		"limit": limit,
+		"current": {"from": str(start), "to": str(end)},
+		"previous": {"from": str(previous[0]), "to": str(previous[1])},
+	}
+
+	def ask():
+		return _tool("compare_periods", args)
+
+	def truth():
+		now_total, now_count = _sql_totals(doctype, c, start, end, date_field)
+		then_total, then_count = _sql_totals(doctype, c, previous[0], previous[1], date_field)
+		child_args = {"child": child, "amount": "base_net_amount"} if child else {}
+		return {
+			"now": [now_total, now_count],
+			"then": [then_total, then_count],
+			"now_by": _sql_groups(doctype, c, start, end, date_field, by, **child_args),
+			"then_by": _sql_groups(doctype, c, previous[0], previous[1], date_field, by, **child_args),
+		}
+
+	def compare(got, exp):
+		now_by, then_by = exp["now_by"], exp["then_by"]
+		lines = {k: got[k] for k in ("drivers_up", "drivers_down", "new", "lost")}
+		change = exp["now"][0] - exp["then"][0]
+		ok = (
+			same(got["current"]["total"], exp["now"][0])
+			and same(got["current"]["count"], exp["now"][1], True)
+			and same(got["previous"]["total"], exp["then"][0])
+			and same(got["previous"]["count"], exp["then"][1], True)
+			and (got["current"]["from"], got["current"]["to"]) == (str(start), str(end))
+			and (got["previous"]["from"], got["previous"]["to"]) == (str(previous[0]), str(previous[1]))
+			and same(got["change"], change)
+			and got["by"] == by
+			and got["change_pct"]
+			== (None if abs(exp["then"][0]) < 0.005 else round(change / abs(exp["then"][0]) * 100, 2))
+		)
+		explained = 0.0
+		for name, items in lines.items():
+			for item in items:
+				key = item["key"] or ""
+				cur, prev = now_by.get(key, 0.0), then_by.get(key, 0.0)
+				ok = ok and same([item["current"], item["previous"], item["change"]], [cur, prev, cur - prev])
+				ok = ok and (name != "new" or (key in now_by and key not in then_by))
+				ok = ok and (name != "lost" or (key in then_by and key not in now_by))
+				ok = ok and (name != "drivers_up" or (key in now_by and key in then_by and cur > prev))
+				ok = ok and (name != "drivers_down" or (key in now_by and key in then_by and cur < prev))
+				share = None if abs(change) < 0.005 else round((cur - prev) / change, 4)
+				ok = ok and item["share_of_change"] == share
+				explained += cur - prev
+		both = {k: now_by[k] - then_by[k] for k in now_by if k in then_by}
+		pools = {
+			"drivers_up": sorted((v for v in both.values() if v > 0), reverse=True),
+			"drivers_down": sorted(v for v in both.values() if v < 0),
+			"new": sorted((v for k, v in now_by.items() if k not in then_by), reverse=True),
+			"lost": sorted((v for k, v in then_by.items() if k not in now_by), reverse=True),
+		}
+		for name, items in lines.items():
+			amounts = [
+				i["change"] if name.startswith("drivers") else (i["current"] or i["previous"]) for i in items
+			]
+			ok = ok and same(amounts, pools[name][:limit])
+		return ok and same(got["other_change"], change - explained)
+
+	def shown(got):
+		if not isinstance(got, dict):
+			return got
+		return {
+			"current": got["current"],
+			"previous": got["previous"],
+			"change": got["change"],
+			"drivers_up": [(i["key"], i["change"]) for i in got["drivers_up"]],
+			"drivers_down": [(i["key"], i["change"]) for i in got["drivers_down"]],
+			"new": [(i["key"], i["current"]) for i in got["new"]],
+			"lost": [(i["key"], i["previous"]) for i in got["lost"]],
+			"other_change": got["other_change"],
+		}
+
+	case = Case(id, "compare", question, "compare_periods", lambda: shown(ask()), truth)
+	case.compare = lambda got, exp: compare(ask(), exp)
+	return case
+
+
+def _compare_cases(r):
+	"""Months are taken from the latest day the company has documents on or before as_of, so a site
+	whose last invoice is weeks old is still compared over periods that hold data."""
+
+	def months(doctype):
+		date_field = "posting_date" if doctype.endswith("Invoice") else "transaction_date"
+		latest = _value(
+			f"""select max(`{date_field}`) from `tab{doctype}`
+			where docstatus = 1 and company = %(company)s and `{date_field}` <= %(as_of)s""",
+			company=r.company,
+			as_of=r.as_of,
+		)
+		anchor = getdate(latest) if latest else r.as_of
+		first = get_first_day(anchor)
+		before_end = add_days(first, -1)
+		before_start = get_first_day(before_end)
+		prior_end = add_days(before_start, -1)
+		return (first, anchor), (before_start, before_end), (get_first_day(prior_end), prior_end)
+
+	this_month, last_month, past_month = months("Sales Invoice")
+	buy_month = months("Purchase Invoice")[0]
+	return [
+		_compare_case(
+			r,
+			"compare.sales.by_customer",
+			"Why did sales change this month compared with the same number of days before, by customer?",
+			"Sales Invoice",
+			"customer",
+			this_month,
+		),
+		_compare_case(
+			r,
+			"compare.sales.last_month_by_customer",
+			"Why did sales change last month compared with the month before, by customer?",
+			"Sales Invoice",
+			"customer",
+			last_month,
+			past_month,
+		),
+		_compare_case(
+			r,
+			"compare.sales.by_item_group",
+			"Why did sales change last month compared with the month before, by item group?",
+			"Sales Invoice",
+			"item_group",
+			last_month,
+			past_month,
+			child="Sales Invoice Item",
+		),
+		_compare_case(
+			r,
+			"compare.sales.by_territory",
+			"Why did sales change this month compared with the same number of days before, by territory?",
+			"Sales Invoice",
+			"territory",
+			this_month,
+		),
+		_compare_case(
+			r,
+			"compare.purchases.by_supplier",
+			"Why did purchases change this month compared with the same number of days before, by supplier?",
+			"Purchase Invoice",
+			"supplier",
+			buy_month,
+		),
+	]
+
+
 # ------------------------------------------------------------------ entry points
 
 
@@ -963,6 +1168,7 @@ def build_cases(company, as_of):
 		*_buying_cases(r),
 		*_basis_cases(r),
 		*_dashboard_cases(r),
+		*_compare_cases(r),
 	]
 
 

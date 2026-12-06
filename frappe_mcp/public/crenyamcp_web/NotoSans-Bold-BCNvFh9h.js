@@ -1,0 +1,1 @@
+var e=`/assets/frappe_mcp/crenyamcp_web/NotoSans-Bold-BzLoLA2-.ttf`;export{e as default};

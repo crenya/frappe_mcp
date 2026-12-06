@@ -1,0 +1,164 @@
+{
+  "node_modules/@anthropic-ai/sdk/internal/node.browser.mjs": {
+    "file": "node.browser-DVqjBkJg.js",
+    "name": "node.browser",
+    "src": "node_modules/@anthropic-ai/sdk/internal/node.browser.mjs",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/web/main.tsx"
+    ]
+  },
+  "node_modules/@anthropic-ai/sdk/tools/agent-toolset/node.browser.mjs": {
+    "file": "node.browser-ClwYv6Rq.js",
+    "name": "node.browser",
+    "src": "node_modules/@anthropic-ai/sdk/tools/agent-toolset/node.browser.mjs",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/web/main.tsx"
+    ]
+  },
+  "node_modules/@tauri-apps/plugin-deep-link/dist-js/index.js": {
+    "file": "dist-js-V9FMoEpR.js",
+    "name": "dist-js",
+    "src": "node_modules/@tauri-apps/plugin-deep-link/dist-js/index.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/web/main.tsx"
+    ]
+  },
+  "node_modules/canvg/lib/index.es.js": {
+    "file": "index.es-Huswy9Qz.js",
+    "name": "index.es",
+    "src": "node_modules/canvg/lib/index.es.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/web/main.tsx",
+      "node_modules/jspdf/dist/jspdf.es.min.js"
+    ]
+  },
+  "node_modules/docx/dist/index.mjs": {
+    "file": "dist-BGtMx5zb.js",
+    "name": "dist",
+    "src": "node_modules/docx/dist/index.mjs",
+    "isDynamicEntry": true
+  },
+  "node_modules/html2canvas/dist/html2canvas.js": {
+    "file": "html2canvas-CDxPHd4d.js",
+    "name": "html2canvas",
+    "src": "node_modules/html2canvas/dist/html2canvas.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/web/main.tsx"
+    ]
+  },
+  "node_modules/jspdf-autotable/dist/jspdf.plugin.autotable.mjs": {
+    "file": "jspdf.plugin.autotable-2eOJeXl-.js",
+    "name": "jspdf.plugin.autotable",
+    "src": "node_modules/jspdf-autotable/dist/jspdf.plugin.autotable.mjs",
+    "isDynamicEntry": true
+  },
+  "node_modules/jspdf/dist/jspdf.es.min.js": {
+    "file": "jspdf.es.min-DOgfZsnO.js",
+    "name": "jspdf.es.min",
+    "src": "node_modules/jspdf/dist/jspdf.es.min.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/web/main.tsx"
+    ],
+    "dynamicImports": [
+      "node_modules/html2canvas/dist/html2canvas.js",
+      "src/web/main.tsx",
+      "node_modules/canvg/lib/index.es.js"
+    ]
+  },
+  "node_modules/pdfjs-dist/build/pdf.mjs": {
+    "file": "pdf-ChPZ-4aa.js",
+    "name": "pdf",
+    "src": "node_modules/pdfjs-dist/build/pdf.mjs",
+    "isDynamicEntry": true
+  },
+  "node_modules/pdfjs-dist/build/pdf.worker.min.mjs": {
+    "file": "pdf.worker.min-yatZIOMy.mjs",
+    "src": "node_modules/pdfjs-dist/build/pdf.worker.min.mjs"
+  },
+  "node_modules/pdfjs-dist/build/pdf.worker.min.mjs?url": {
+    "file": "pdf.worker.min-CIMDPWVE.js",
+    "name": "pdf.worker.min",
+    "src": "node_modules/pdfjs-dist/build/pdf.worker.min.mjs?url",
+    "isDynamicEntry": true,
+    "assets": [
+      "pdf.worker.min-yatZIOMy.mjs"
+    ]
+  },
+  "src/assets/fonts/NotoSans-Bold.ttf": {
+    "file": "NotoSans-Bold-BzLoLA2-.ttf",
+    "src": "src/assets/fonts/NotoSans-Bold.ttf"
+  },
+  "src/assets/fonts/NotoSans-Bold.ttf?url": {
+    "file": "NotoSans-Bold-BCNvFh9h.js",
+    "name": "NotoSans-Bold",
+    "src": "src/assets/fonts/NotoSans-Bold.ttf?url",
+    "isDynamicEntry": true,
+    "assets": [
+      "NotoSans-Bold-BzLoLA2-.ttf"
+    ]
+  },
+  "src/assets/fonts/NotoSans-Regular.ttf": {
+    "file": "NotoSans-Regular-BRSqef3-.ttf",
+    "src": "src/assets/fonts/NotoSans-Regular.ttf"
+  },
+  "src/assets/fonts/NotoSans-Regular.ttf?url": {
+    "file": "NotoSans-Regular-DhIvV96Y.js",
+    "name": "NotoSans-Regular",
+    "src": "src/assets/fonts/NotoSans-Regular.ttf?url",
+    "isDynamicEntry": true,
+    "assets": [
+      "NotoSans-Regular-BRSqef3-.ttf"
+    ]
+  },
+  "src/assets/fonts/NotoSansDevanagari-devanagari.woff2": {
+    "file": "NotoSansDevanagari-devanagari-DWI_L5Cu.woff2",
+    "src": "src/assets/fonts/NotoSansDevanagari-devanagari.woff2"
+  },
+  "src/assets/fonts/NotoSansMalayalam-malayalam.woff2": {
+    "file": "NotoSansMalayalam-malayalam-C3telsSh.woff2",
+    "src": "src/assets/fonts/NotoSansMalayalam-malayalam.woff2"
+  },
+  "src/lib/pdf.ts": {
+    "file": "pdf-Dsl-ld2A.js",
+    "name": "pdf",
+    "src": "src/lib/pdf.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "src/web/main.tsx"
+    ],
+    "dynamicImports": [
+      "node_modules/pdfjs-dist/build/pdf.mjs",
+      "node_modules/pdfjs-dist/build/pdf.worker.min.mjs?url"
+    ]
+  },
+  "src/web/main.tsx": {
+    "file": "main-ZwDERlno.js",
+    "name": "main",
+    "src": "src/web/main.tsx",
+    "isEntry": true,
+    "dynamicImports": [
+      "node_modules/@anthropic-ai/sdk/internal/node.browser.mjs",
+      "node_modules/@anthropic-ai/sdk/tools/agent-toolset/node.browser.mjs",
+      "node_modules/@tauri-apps/plugin-deep-link/dist-js/index.js",
+      "src/lib/pdf.ts",
+      "node_modules/jspdf/dist/jspdf.es.min.js",
+      "node_modules/jspdf-autotable/dist/jspdf.plugin.autotable.mjs",
+      "src/assets/fonts/NotoSans-Regular.ttf?url",
+      "src/assets/fonts/NotoSans-Bold.ttf?url",
+      "node_modules/docx/dist/index.mjs"
+    ],
+    "css": [
+      "main-Bx13wY6o.css"
+    ],
+    "assets": [
+      "NotoSansMalayalam-malayalam-C3telsSh.woff2",
+      "NotoSansDevanagari-devanagari-DWI_L5Cu.woff2"
+    ]
+  }
+}

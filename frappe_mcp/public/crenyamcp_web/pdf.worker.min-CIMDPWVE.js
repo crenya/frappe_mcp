@@ -1,0 +1,1 @@
+var e=`/assets/frappe_mcp/crenyamcp_web/pdf.worker.min-yatZIOMy.mjs`;export{e as default};

@@ -1,5 +1,0 @@
-.crenyamcp-ph { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }
-.crenyamcp-ph i { width: 36px; height: 36px; border-radius: 50%; background: conic-gradient(#513AAF, #0291DD, #03A859, #513AAF); -webkit-mask: radial-gradient(circle 9px, transparent 98%, #000); mask: radial-gradient(circle 9px, transparent 98%, #000); }
-.crenyamcp-ph p { margin: 0; font-weight: 600; color: #513AAF; }
-:root[data-theme="dark"] .crenyamcp-ph p { color: #a99bf0; }
-.crenyamcp-ph small { color: #888; }

@@ -1,0 +1,1 @@
+var e=`/assets/frappe_mcp/crenyamcp_web/NotoSans-Regular-BRSqef3-.ttf`;export{e as default};

@@ -8,17 +8,21 @@ the bank's ledger account (e.g. "1201 - Axis Bank - CF"), so the Bank Account re
 account numbers and stays blocked by default, is not needed.
 """
 
+import collections
 import difflib
+import json
 
 import frappe
 from frappe import _
 from frappe.utils import add_days, date_diff, flt, getdate, today
 
+from frappe_mcp import safety
+from frappe_mcp.basis import answer_basis
 from frappe_mcp.dashboard_tools import _company_for
-from frappe_mcp.guards import ToolError, check_doctype, check_write_access
+from frappe_mcp.guards import ToolError, check_doctype, check_document_references, check_write_access
 from frappe_mcp.settings import get_settings
 from frappe_mcp.utils import jsonable, schema
-from frappe_mcp.write_tools import WRITE_ANNOTATIONS
+from frappe_mcp.write_tools import WRITE_ANNOTATIONS, _check_doctype, _run
 
 MATCH_DAYS = 5
 MAX_LINES = 500
@@ -94,7 +98,7 @@ def _book_balance(account, on):
 	return flt(value[0][0] if value and value[0][0] is not None else 0, 2)
 
 
-def _statement_lines(lines):
+def _statement_lines(lines, keep_description=False):
 	"""Normalise statement lines to {date, amount (+ in / - out), reference}."""
 	if not isinstance(lines, list) or not lines:
 		raise ToolError(_("Pass statement_lines: the bank statement's lines"))
@@ -116,14 +120,15 @@ def _statement_lines(lines):
 			raise ToolError(
 				_("Statement line {0}: say type credit (money in) or debit (money out)").format(i)
 			)
-		out.append(
-			{
-				"line": i,
-				"date": getdate(line["date"]),
-				"amount": signed,
-				"reference": line.get("reference") or "",
-			}
-		)
+		row = {
+			"line": i,
+			"date": getdate(line["date"]),
+			"amount": signed,
+			"reference": line.get("reference") or "",
+		}
+		if keep_description:
+			row["description"] = str(line.get("description") or "")
+		out.append(row)
 	return out
 
 
@@ -312,6 +317,277 @@ def bank_reconciliation(
 	raise ToolError(_("action must be entries, match or clear"))
 
 
+# ------------------------------------------------------------------ statement import
+
+
+def _linked_bank_account(account, company):
+	"""The Bank Account record (the link value Bank Transaction needs) of a ledger account. Bank Account
+	holds account numbers and stays blocked for the assistant, so it is read here only for its name,
+	never returned, and exactly one company account must point at the ledger account."""
+	if not frappe.db.exists("DocType", "Bank Account"):
+		raise ToolError(_("Bank Account is not installed on this site"))
+	found = frappe.get_all(
+		"Bank Account",
+		filters={"account": account, "is_company_account": 1, "company": company},
+		pluck="name",
+		limit_page_length=2,
+	)
+	if not found:
+		raise ToolError(
+			_(
+				"Create a Bank Account for {0} in Accounting > Bank Account (tick Is Company Account and "
+				"set Account to {0}), then import the statement"
+			).format(account)
+		)
+	if len(found) > 1:
+		raise ToolError(
+			_(
+				"More than one company Bank Account points at {0}. Keep one (Accounting > Bank Account) "
+				"so the statement lands in the right place"
+			).format(account)
+		)
+	return found[0]
+
+
+def _existing_counts(bank_account, lines):
+	"""How many live Bank Transactions of this bank account already have each (date, side, amount, reference)
+	and (date, side, amount, description) of the lines."""
+	rows = frappe.get_all(
+		"Bank Transaction",
+		filters={
+			"bank_account": bank_account,
+			"docstatus": ["<", 2],
+			"date": ["between", [min(x["date"] for x in lines), max(x["date"] for x in lines)]],
+		},
+		fields=["name", "date", "deposit", "withdrawal", "reference_number", "description"],
+		limit_page_length=0,
+	)
+	by_ref, by_desc = collections.defaultdict(list), collections.defaultdict(list)
+	for r in rows:
+		side, amount = ("in", flt(r.deposit, 2)) if flt(r.deposit) > 0 else ("out", flt(r.withdrawal, 2))
+		if r.reference_number:
+			by_ref[(getdate(r.date), side, amount, r.reference_number.strip().lower())].append(r.name)
+		if r.description:
+			by_desc[(getdate(r.date), side, amount, r.description.strip().lower())].append(r.name)
+	return by_ref, by_desc
+
+
+def _duplicate_of(line, by_ref, by_desc):
+	"""The name of an existing transaction this line repeats (each existing one covers one line only)."""
+	side = "in" if line["amount"] > 0 else "out"
+	ref = line["reference"].strip().lower()
+	text = line["description"].strip().lower()
+	key = (line["date"], side, abs(line["amount"]), ref or text)
+	pool = by_ref if ref else by_desc
+	if not (ref or text) or not pool.get(key):
+		return None
+	return pool[key].pop(0)
+
+
+def _exact_voucher(bt):
+	"""The one voucher ERPNext's Bank Reconciliation Tool offers for this transaction whose amount equals the
+	unallocated amount exactly, dated within MATCH_DAYS days; (voucher or None, why not)."""
+	from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
+		get_linked_payments,
+	)
+
+	amount = flt(bt.deposit) or flt(bt.withdrawal)
+	candidates = get_linked_payments(
+		bt.name,
+		document_types=["payment_entry", "journal_entry", "exact_match"],
+		from_date=str(add_days(bt.date, -MATCH_DAYS)),
+		to_date=str(add_days(bt.date, MATCH_DAYS)),
+	)
+	exact = [c for c in candidates if abs(flt(c.get("paid_amount")) - amount) < 0.005]
+	if not exact:
+		return None, _("no voucher of exactly this amount within {0} days").format(MATCH_DAYS)
+	exact.sort(key=lambda c: (-flt(c.get("rank")), abs(date_diff(c.get("posting_date"), bt.date))))
+	best = exact[0]
+	if len(exact) > 1 and (
+		flt(exact[1].get("rank")) == flt(best.get("rank"))
+		and abs(date_diff(exact[1].get("posting_date"), bt.date))
+		== abs(date_diff(best.get("posting_date"), bt.date))
+	):
+		return None, _("{0} vouchers fit equally well; choose in the Bank Reconciliation Tool").format(
+			len(exact)
+		)
+	if not frappe.has_permission(best["doctype"], "write", doc=best["name"]):
+		return None, _("no permission to change {0} {1}").format(best["doctype"], best["name"])
+	return best, None
+
+
+def _reconcile(bt_name, voucher):
+	"""Reconcile through ERPNext's own reconcile_vouchers (allocation and clearance date included)."""
+	from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
+		reconcile_vouchers,
+	)
+
+	frappe.db.savepoint("mcp_bank_match")
+	try:
+		doc = reconcile_vouchers(
+			bt_name, json.dumps([{"payment_doctype": voucher["doctype"], "payment_name": voucher["name"]}])
+		)
+	except Exception as e:
+		frappe.db.rollback(save_point="mcp_bank_match")
+		frappe.clear_messages()
+		return None, str(e)
+	frappe.clear_messages()
+	return doc, None
+
+
+def _created_row(line, doc):
+	return {
+		"line": line["line"],
+		"bank_transaction": doc.name,
+		"date": line["date"],
+		"amount": line["amount"],
+		"reference": line["reference"],
+		"docstatus": int(doc.docstatus),
+	}
+
+
+def bank_statement_import(
+	*, account=None, statement_lines=None, currency=None, company=None, auto_match=False
+):
+	"""Create Bank Transactions from statement lines, so ERPNext's Bank Reconciliation Tool can reconcile them."""
+	account, company = _bank_account(account, _company_for(company) if company else None)
+	lines = _statement_lines(statement_lines, keep_description=True)
+	account_currency = frappe.get_cached_value("Account", account, "account_currency")
+	if currency and currency != account_currency:
+		raise ToolError(_("{0} is kept in {1}, not {2}").format(account, account_currency, currency))
+	currency = account_currency
+	auto_match = bool(auto_match)
+
+	def work():
+		meta = _check_doctype("Bank Transaction", "create")
+		bank_account = _linked_bank_account(account, company)
+		drafts = get_settings().write_mode == "Drafts Only"
+		can_submit = not drafts and frappe.has_permission("Bank Transaction", "submit")
+		by_ref, by_desc = _existing_counts(bank_account, lines)
+		created, skipped = [], []
+		for line in lines:
+			existing = _duplicate_of(line, by_ref, by_desc)
+			amount = abs(line["amount"])
+			if existing:
+				skipped.append(
+					{
+						"line": line["line"],
+						"date": line["date"],
+						"amount": line["amount"],
+						"reference": line["reference"],
+						"existing_bank_transaction": existing,
+					}
+				)
+				continue
+			doc = frappe.new_doc("Bank Transaction")
+			doc.update(
+				{
+					"date": line["date"],
+					"bank_account": bank_account,
+					"company": company,
+					"currency": currency,
+					"deposit": amount if line["amount"] > 0 else 0,
+					"withdrawal": amount if line["amount"] < 0 else 0,
+					"description": line["description"],
+					"reference_number": line["reference"],
+				}
+			)
+			try:
+				check_document_references(meta, doc)
+				doc.insert()
+				if can_submit:
+					doc.submit()
+			except Exception as e:
+				raise ToolError(_("Statement line {0}: {1}").format(line["line"], e)) from e
+			safety.tag(doc)
+			created.append((line, doc))
+
+		matched, unmatched = [], []
+		match_note = None
+		if auto_match and created:
+			if not can_submit:
+				match_note = _(
+					"Not reconciled: the transactions are drafts, and a draft cannot be reconciled. Submit them "
+					"in ERPNext, then reconcile in the Bank Reconciliation Tool"
+				)
+			elif not frappe.has_permission("Bank Transaction", "write"):
+				match_note = _("Not reconciled: no permission to change Bank Transactions")
+		for line, doc in created:
+			row = {
+				"line": line["line"],
+				"bank_transaction": doc.name,
+				"date": line["date"],
+				"amount": line["amount"],
+				"reference": line["reference"],
+				"status": doc.status or ("Draft" if doc.docstatus == 0 else None),
+			}
+			if not (auto_match and can_submit) or match_note:
+				unmatched.append(row)
+				continue
+			voucher, why = _exact_voucher(doc)
+			if voucher:
+				done, why = _reconcile(doc.name, voucher)
+				if done:
+					matched.append(
+						{
+							**row,
+							"payment_document": voucher["doctype"],
+							"payment_entry": voucher["name"],
+							"status": frappe.db.get_value("Bank Transaction", doc.name, "status"),
+						}
+					)
+					continue
+			unmatched.append({**row, "reason": why})
+
+		filters = [["company", "=", company], ["docstatus", "<", 2]]
+		basis = answer_basis(meta, filters, shown=len(created), total=len(lines))
+		basis["filters"].append(_("for the company Bank Account of {0}").format(account))
+		basis["note"] = _(
+			"Duplicates are lines whose date, amount, side and reference (or description when there is no "
+			"reference) match an existing Bank Transaction of this bank account"
+		)
+		result = {
+			"account": account,
+			"company": company,
+			"currency": currency,
+			"lines": len(lines),
+			"created": [_created_row(line, doc) for line, doc in created],
+			"skipped_duplicates": skipped,
+			"submitted": bool(created) and can_submit,
+			"basis": basis,
+		}
+		if drafts:
+			result["mode"] = _(
+				"MCP Settings allow drafts only: the Bank Transactions are saved as drafts. Submit them in "
+				"ERPNext (Accounting > Bank Transaction) before reconciling"
+			)
+		elif created and not can_submit:
+			result["mode"] = _("No permission to submit Bank Transactions: saved as drafts")
+		if auto_match:
+			result["matched"] = matched
+			result["unmatched"] = unmatched
+			if match_note:
+				result["match_note"] = match_note
+		result["next"] = _(
+			"Reconcile in Accounting > Bank Reconciliation Tool, or call bank_reconciliation match to pair "
+			"the lines with vouchers; for lines not in the books propose entries and ask before posting."
+		)
+		return None, None, jsonable(result)
+
+	args = {"doctype": "Bank Transaction", "account": account, "lines": len(lines), "auto_match": auto_match}
+	return _run(
+		"bank_statement_import",
+		args,
+		work,
+		logged_args=args,
+		summarize=lambda r: (
+			"Bank Transaction",
+			None,
+			{"created": len(r["created"]), "skipped": len(r["skipped_duplicates"])},
+		),
+	)
+
+
 BANK_TOOLS = {
 	"bank_reconciliation": {
 		"func": bank_reconciliation,
@@ -385,6 +661,61 @@ BANK_TOOLS = {
 				},
 			},
 			["action"],
+		),
+	},
+	"bank_statement_import": {
+		"func": bank_statement_import,
+		"requires": ["Bank Transaction"],
+		"annotations": WRITE_ANNOTATIONS,
+		"title": "Bank Statement Import",
+		"description": (
+			"Import a bank statement's lines as Bank Transactions (credit = deposit, debit = withdrawal) "
+			"so ERPNext's Bank Reconciliation Tool can reconcile them. account is the bank's ledger "
+			"account, e.g. '1201 - Axis Bank - CF'; a company Bank Account for it must exist (Accounting > "
+			"Bank Account), and its account numbers are never shown. Lines already imported (same date, "
+			"amount, side and reference or description) are skipped and listed; at most 500 lines. The "
+			"transactions are submitted, or saved as drafts in Drafts Only mode. A write: needs Allow "
+			"Write. With auto_match true, each new transaction is reconciled to a voucher of exactly the "
+			"same amount within 5 days through ERPNext's own reconciliation code; the rest are listed as "
+			"unmatched. Returns created, skipped_duplicates, matched, unmatched and a basis."
+		),
+		"inputSchema": schema(
+			{
+				"account": {
+					"type": "string",
+					"description": "Bank ledger account (name or part of it)",
+				},
+				"statement_lines": {
+					"type": "array",
+					"maxItems": MAX_LINES,
+					"description": "The statement's lines as read from it",
+					"items": {
+						"type": "object",
+						"properties": {
+							"date": {"type": "string", "description": "YYYY-MM-DD"},
+							"amount": {"type": "number", "description": "positive amount"},
+							"type": {
+								"type": "string",
+								"enum": ["credit", "debit"],
+								"description": "credit (money in) or debit (money out)",
+							},
+							"reference": {
+								"type": "string",
+								"description": "cheque number or UTR / reference",
+							},
+							"description": {"type": "string", "description": "the statement's particulars"},
+						},
+						"required": ["date", "amount", "type"],
+					},
+				},
+				"currency": {"type": "string", "description": "Optional; must be the account's currency"},
+				"company": {"type": "string"},
+				"auto_match": {
+					"type": "boolean",
+					"description": "Also reconcile exact-amount matches with existing vouchers",
+				},
+			},
+			["account", "statement_lines"],
 		),
 	},
 }

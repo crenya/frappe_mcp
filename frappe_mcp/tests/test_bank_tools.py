@@ -1,5 +1,6 @@
 """Bank reconciliation through Bank Clearance: listing, matching statement lines, setting clearance dates."""
 
+import json
 from unittest.mock import patch
 
 import frappe
@@ -213,3 +214,246 @@ class TestBankReconciliation(FrappeTestCase):
 				},
 			)
 		self.assertEqual(out["difference_books_minus_statement"], 20.0)
+
+
+IMPORT_BANK = "MCP Import Bank"
+UNLINKED_BANK = "MCP Unlinked Bank"
+ACCOUNT_NUMBER = "9876543210123"
+
+
+class TestBankStatementImport(FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		cls.company = frappe.get_all("Company", pluck="name", order_by="creation asc", limit=1)[0]
+		abbr = frappe.db.get_value("Company", cls.company, "abbr")
+		cls.currency = frappe.db.get_value("Company", cls.company, "default_currency")
+		group = frappe.db.get_value(
+			"Account", {"company": cls.company, "account_type": "Bank", "is_group": 1}
+		) or frappe.db.get_value("Account", {"company": cls.company, "root_type": "Asset", "is_group": 1})
+		cls.ledger, cls.unlinked = f"{IMPORT_BANK} - {abbr}", f"{UNLINKED_BANK} - {abbr}"
+		for name, full in ((IMPORT_BANK, cls.ledger), (UNLINKED_BANK, cls.unlinked)):
+			if not frappe.db.exists("Account", full):
+				frappe.get_doc(
+					{
+						"doctype": "Account",
+						"account_name": name,
+						"parent_account": group,
+						"company": cls.company,
+						"account_type": "Bank",
+						"account_currency": cls.currency,
+					}
+				).insert()
+		if not frappe.db.exists("Bank", "MCP Test Bank"):
+			frappe.get_doc({"doctype": "Bank", "bank_name": "MCP Test Bank"}).insert()
+		cls.bank_account = frappe.db.get_value("Bank Account", {"account": cls.ledger})
+		if not cls.bank_account:
+			cls.bank_account = (
+				frappe.get_doc(
+					{
+						"doctype": "Bank Account",
+						"account_name": "MCP Import Account",
+						"bank": "MCP Test Bank",
+						"account": cls.ledger,
+						"is_company_account": 1,
+						"company": cls.company,
+						"bank_account_no": ACCOUNT_NUMBER,
+					}
+				)
+				.insert()
+				.name
+			)
+		cls.income = frappe.db.get_value(
+			"Account", {"company": cls.company, "root_type": "Income", "is_group": 0}
+		)
+		cls.cost_center = frappe.db.get_value("Company", cls.company, "cost_center") or frappe.db.get_value(
+			"Cost Center", {"company": cls.company, "is_group": 0}
+		)
+		cls.t = getdate(today())
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		frappe.db.set_single_value("MCP Settings", "allow_write", 1)
+		frappe.db.set_single_value("MCP Settings", "write_mode", "Full")
+		names = frappe.get_all("Bank Transaction", {"bank_account": self.bank_account}, pluck="name")
+		for name in names:
+			frappe.db.delete("Bank Transaction Payments", {"parent": name})
+			frappe.db.delete("Bank Transaction", {"name": name})
+		for je in frappe.get_all(
+			"Journal Entry Account", {"account": self.ledger}, pluck="parent", distinct=True
+		):
+			frappe.db.set_value("Journal Entry", je, "clearance_date", None)
+
+	def lines(self):
+		return [
+			{
+				"date": str(add_days(self.t, -2)),
+				"amount": 700,
+				"type": "credit",
+				"reference": "UTR-700",
+				"description": "NEFT from customer",
+			},
+			{
+				"date": str(add_days(self.t, -1)),
+				"amount": 123.45,
+				"type": "debit",
+				"reference": "CHQ 55",
+				"description": "Cheque paid",
+			},
+			{"date": str(self.t), "amount": 42, "type": "debit", "description": "Bank charges"},
+		]
+
+	def run_import(self, **extra):
+		return call_tool(
+			"bank_statement_import",
+			{"account": self.ledger, "statement_lines": self.lines(), **extra},
+		)
+
+	def journal(self, days, amount, side, ref):
+		bank_row = {"account": self.ledger}
+		bank_row["debit_in_account_currency" if side == "in" else "credit_in_account_currency"] = amount
+		other = {"account": self.income, "cost_center": self.cost_center}
+		other["credit_in_account_currency" if side == "in" else "debit_in_account_currency"] = amount
+		je = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"company": self.company,
+				"posting_date": add_days(self.t, days),
+				"voucher_type": "Bank Entry",
+				"cheque_no": ref,
+				"cheque_date": add_days(self.t, days),
+				"accounts": [bank_row, other],
+			}
+		).insert()
+		je.submit()
+		return je.name
+
+	def test_import_creates_submitted_transactions(self):
+		out = self.run_import()
+		self.assertEqual(len(out["created"]), 3)
+		self.assertEqual(out["skipped_duplicates"], [])
+		self.assertTrue(out["submitted"])
+		self.assertEqual(out["currency"], self.currency)
+		first = frappe.get_doc("Bank Transaction", out["created"][0]["bank_transaction"])
+		self.assertEqual((first.docstatus, first.status), (1, "Unreconciled"))
+		self.assertEqual((first.deposit, first.withdrawal), (700, 0))
+		self.assertEqual((first.reference_number, first.description), ("UTR-700", "NEFT from customer"))
+		self.assertEqual((first.bank_account, first.company), (self.bank_account, self.company))
+		second = frappe.get_doc("Bank Transaction", out["created"][1]["bank_transaction"])
+		self.assertEqual((second.deposit, second.withdrawal), (0, 123.45))
+		self.assertEqual(out["basis"]["doctype"], "Bank Transaction")
+		self.assertEqual(out["basis"]["total"], 3)
+
+	def test_output_holds_no_account_numbers(self):
+		text = json.dumps(self.run_import(auto_match=True), default=str)
+		self.assertNotIn(ACCOUNT_NUMBER, text)
+		self.assertNotIn(self.bank_account, text)
+		self.assertNotIn("MCP Import Account", text)
+
+	def test_rerun_skips_duplicates(self):
+		self.run_import()
+		again = self.run_import()
+		self.assertEqual(again["created"], [])
+		self.assertEqual([s["line"] for s in again["skipped_duplicates"]], [1, 2, 3])
+		self.assertTrue(all(s["existing_bank_transaction"] for s in again["skipped_duplicates"]))
+		self.assertEqual(frappe.db.count("Bank Transaction", {"bank_account": self.bank_account}), 3)
+
+	def test_identical_lines_are_each_kept_once(self):
+		twin = {"date": str(self.t), "amount": 10, "type": "debit", "description": "ATM"}
+		call_tool("bank_statement_import", {"account": self.ledger, "statement_lines": [twin, twin]})
+		self.assertEqual(frappe.db.count("Bank Transaction", {"bank_account": self.bank_account}), 2)
+		out = call_tool(
+			"bank_statement_import", {"account": self.ledger, "statement_lines": [twin, twin, twin]}
+		)
+		self.assertEqual((len(out["created"]), len(out["skipped_duplicates"])), (1, 2))
+
+	def test_same_amount_other_reference_is_not_a_duplicate(self):
+		line = {"date": str(self.t), "amount": 10, "type": "credit", "reference": "A1"}
+		call_tool("bank_statement_import", {"account": self.ledger, "statement_lines": [line]})
+		out = call_tool(
+			"bank_statement_import",
+			{"account": self.ledger, "statement_lines": [{**line, "reference": "A2"}]},
+		)
+		self.assertEqual(len(out["created"]), 1)
+
+	def test_drafts_only_saves_drafts(self):
+		frappe.db.set_single_value("MCP Settings", "write_mode", "Drafts Only")
+		out = self.run_import(auto_match=True)
+		self.assertFalse(out["submitted"])
+		self.assertIn("drafts", out["mode"])
+		self.assertEqual([c["docstatus"] for c in out["created"]], [0, 0, 0])
+		self.assertEqual(out["matched"], [])
+		self.assertIn("draft", out["match_note"])
+
+	def test_needs_a_bank_account(self):
+		with self.assertRaises(ToolError) as e:
+			call_tool("bank_statement_import", {"account": self.unlinked, "statement_lines": self.lines()})
+		self.assertIn("Create a Bank Account for", str(e.exception))
+		self.assertIn(self.unlinked, str(e.exception))
+
+	def test_two_bank_accounts_are_refused(self):
+		other = frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"account_name": "MCP Import Twin",
+				"bank": "MCP Test Bank",
+				"account": self.ledger,
+				"is_company_account": 1,
+				"company": self.company,
+			}
+		)
+		other.flags.ignore_validate = True
+		other.insert()
+		try:
+			with self.assertRaises(ToolError) as e:
+				self.run_import()
+			self.assertIn("More than one", str(e.exception))
+		finally:
+			frappe.delete_doc("Bank Account", other.name, force=True)
+
+	def test_write_access_off_is_refused(self):
+		frappe.db.set_single_value("MCP Settings", "allow_write", 0)
+		with self.assertRaises(ToolError):
+			self.run_import()
+		self.assertEqual(frappe.db.count("Bank Transaction", {"bank_account": self.bank_account}), 0)
+
+	def test_line_rules(self):
+		with self.assertRaises(ToolError):
+			call_tool(
+				"bank_statement_import",
+				{"account": self.ledger, "statement_lines": [{"date": str(self.t), "amount": 5}]},
+			)
+		with self.assertRaises(ToolError):
+			call_tool(
+				"bank_statement_import",
+				{
+					"account": self.ledger,
+					"statement_lines": [{"date": str(self.t), "amount": 1, "type": "credit"}] * 501,
+				},
+			)
+		with self.assertRaises(ToolError):
+			self.run_import(currency="XYZ")
+
+	def test_auto_match_reconciles_an_exact_pair_only(self):
+		je = self.journal(-2, 700, "in", "UTR-700")
+		near = self.journal(-1, 123.40, "out", "CHQ 55")  # 5 paise short: not exact
+		out = self.run_import(auto_match=True)
+		self.assertEqual([m["payment_entry"] for m in out["matched"]], [je])
+		self.assertEqual(out["matched"][0]["status"], "Reconciled")
+		self.assertEqual(out["matched"][0]["bank_transaction"], out["created"][0]["bank_transaction"])
+		self.assertEqual([u["line"] for u in out["unmatched"]], [2, 3])
+		self.assertIn("exactly", out["unmatched"][0]["reason"])
+		self.assertEqual(
+			str(frappe.db.get_value("Journal Entry", je, "clearance_date")), str(add_days(self.t, -2))
+		)
+		self.assertFalse(frappe.db.get_value("Journal Entry", near, "clearance_date"))
+		bt = frappe.get_doc("Bank Transaction", out["matched"][0]["bank_transaction"])
+		self.assertEqual((bt.status, bt.unallocated_amount), ("Reconciled", 0))
+		self.assertEqual(bt.payment_entries[0].payment_entry, je)
+
+	def test_without_auto_match_nothing_is_reconciled(self):
+		je = self.journal(-2, 700, "in", "UTR-700")
+		out = self.run_import()
+		self.assertNotIn("matched", out)
+		self.assertFalse(frappe.db.get_value("Journal Entry", je, "clearance_date"))

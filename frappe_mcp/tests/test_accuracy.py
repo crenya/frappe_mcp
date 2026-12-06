@@ -135,7 +135,7 @@ class TestAccuracyCheck(FrappeTestCase):
 		out = self.result
 		self.assertEqual(set(out), {"site", "company", "as_of", "passed", "failed", "cases"})
 		self.assertEqual((out["company"], out["as_of"]), (self.company, today()))
-		self.assertTrue(30 <= len(out["cases"]) <= 60)
+		self.assertTrue(30 <= len(out["cases"]) <= 120)
 		ids = [c["id"] for c in out["cases"]]
 		self.assertEqual(len(ids), len(set(ids)))
 		for c in out["cases"]:
@@ -153,6 +153,8 @@ class TestAccuracyCheck(FrappeTestCase):
 				"dashboard",
 				"compare",
 				"report files",
+				"cash_flow",
+				"department",
 			},
 		)
 

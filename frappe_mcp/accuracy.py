@@ -386,6 +386,38 @@ class _Run:
 	def card(self, key):
 		return {c["key"]: c for c in self.dashboard()["cards"]}.get(key)
 
+	def department(self, name):
+		"""A department dashboard, or None when the site does not offer it."""
+
+		def read():
+			from frappe_mcp import dashboard_tools
+			from frappe_mcp.guards import ToolError
+
+			frappe.cache.delete_value(dashboard_tools._cache_key(self.company, self.as_of, name))
+			try:
+				return _tool(
+					"business_dashboard",
+					{"company": self.company, "as_of": str(self.as_of), "department": name},
+				)
+			except ToolError:
+				return None
+
+		return self.once(f"department.{name}", read)
+
+	def department_card(self, name, key):
+		out = self.department(name)
+		return None if out is None else {c["key"]: c for c in out["cards"]}.get(key)
+
+	def department_chart(self, name, key):
+		out = self.department(name)
+		return None if out is None else {c["key"]: c for c in out["charts"]}.get(key)
+
+	def cash_flow(self):
+		return self.once(
+			"cash_flow",
+			lambda: _tool("cash_flow", {"company": self.company, "months": 6, "as_of": str(self.as_of)}),
+		)
+
 	def chart(self, key):
 		return {c["key"]: c for c in self.dashboard()["charts"]}.get(key)
 
@@ -1285,6 +1317,504 @@ def _compare_cases(r):
 	]
 
 
+def _cash_flow_cases(r):
+	c, cases = r.company, []
+
+	def month(i):
+		return r.cash_flow()["months"][i]
+
+	def sums(first, last):
+		accounts = _cash_accounts(c)
+		if not accounts:
+			return None
+		row = frappe.db.sql(
+			"""select sum(debit), sum(credit) from `tabGL Entry`
+			where is_cancelled = 0 and company = %(company)s and account in %(accounts)s
+			and posting_date between %(first)s and %(last)s""",
+			{"company": c, "accounts": accounts, "first": first, "last": last},
+		)[0]
+		return flt(row[0]), flt(row[1])
+
+	for i in range(6):
+		label = f"cash_flow.month.{i + 1}"
+
+		def ask(i=i):
+			m = month(i)
+			return {
+				"opening": m["opening"],
+				"in": m["in"],
+				"out": m["out"],
+				"net": m["net"],
+				"closing": m["closing"],
+			}
+
+		def truth(i=i):
+			m = month(i)
+			accounts = _cash_accounts(c)
+			if not accounts:
+				return None
+			debit, credit = sums(m["from"], m["to"])
+			return {
+				"opening": _ledger_balance(c, accounts, add_days(getdate(m["from"]), -1)),
+				"in": debit,
+				"out": credit,
+				"net": debit - credit,
+				"closing": _ledger_balance(c, accounts, m["to"]),
+			}
+
+		cases.append(
+			Case(
+				label,
+				"cash_flow",
+				f"What came into and went out of the bank and cash accounts in {month(i)['label']}, and what was the balance at the end?",
+				"cash_flow",
+				ask,
+				truth,
+			)
+		)
+
+	cases.append(
+		Case(
+			"cash_flow.in_minus_out_is_net",
+			"cash_flow",
+			"Is money in less money out equal to the net change in every month?",
+			"cash_flow",
+			lambda: [round(m["in"] - m["out"], 2) for m in r.cash_flow()["months"]],
+			lambda: [m["net"] for m in r.cash_flow()["months"]],
+		)
+	)
+	cases.append(
+		Case(
+			"cash_flow.chart_adds_up",
+			"cash_flow",
+			"Does the waterfall chart go from the opening balance to the closing balance?",
+			"cash_flow",
+			lambda: round(
+				r.cash_flow()["chart"]["start"] + sum(r.cash_flow()["chart"]["series"][0]["values"]), 2
+			),
+			lambda: r.cash_flow()["chart"]["end"],
+		)
+	)
+	return cases
+
+
+def _department_cases(r):
+	c, cases = r.company, []
+	week_ago = add_days(r.as_of, -7)
+	last_days = calendar.monthrange(r.last_start.year, r.last_start.month)[1]
+	same_end = add_days(r.last_start, min(r.as_of.day, last_days) - 1)
+
+	def case(dept, key, question, ask, truth, exact=False):
+		def read():
+			card = r.department_card(dept, key)
+			return None if card is None else ask(card)
+
+		def expected():
+			return None if r.department_card(dept, key) is None else truth()
+
+		cases.append(
+			Case(f"{dept}.card.{key}", "department", question, "business_dashboard", read, expected, exact)
+		)
+
+	def total(table, field, where, **params):
+		return _amount(
+			f"select sum({field}) from `tab{table}` where docstatus = 1 and company = %(company)s {where}",
+			company=c,
+			**params,
+		)
+
+	def count(table, where, docstatus="docstatus = 1 and", **params):
+		return int(
+			_value(
+				f"select count(*) from `tab{table}` where {docstatus} company = %(company)s {where}",
+				company=c,
+				**params,
+			)
+			or 0
+		)
+
+	mtd = "and {d} between %(start)s and %(end)s"
+
+	def pair(table, field, date):
+		def truth():
+			where = mtd.format(d=date)
+			return {
+				"value": total(table, field, where, start=r.month_start, end=r.as_of),
+				"previous": total(table, field, where, start=r.last_start, end=same_end),
+			}
+
+		return truth
+
+	case(
+		"sales",
+		"orders_mtd",
+		"What are this month's orders, against the same days last month?",
+		lambda k: {"value": k["value"], "previous": k["previous"]},
+		pair("Sales Order", "base_net_total", "transaction_date"),
+	)
+	case(
+		"sales",
+		"quotations_open",
+		"What is the value of open quotations?",
+		lambda k: {"value": k["value"], "count": k["count"]},
+		lambda: {
+			"value": total(
+				"Quotation", "base_net_total", "and status in ('Open', 'Replied', 'Partially Ordered')"
+			),
+			"count": count("Quotation", "and status in ('Open', 'Replied', 'Partially Ordered')"),
+		},
+	)
+	case(
+		"sales",
+		"orders_to_deliver",
+		"How many sales orders are still to deliver?",
+		lambda k: {"value": k["value"], "amount": k["amount"]},
+		lambda: {
+			"value": count(
+				"Sales Order", "and status in ('To Deliver and Bill', 'To Deliver') and per_delivered < 100"
+			),
+			"amount": total(
+				"Sales Order",
+				"base_net_total",
+				"and status in ('To Deliver and Bill', 'To Deliver') and per_delivered < 100",
+			),
+		},
+		exact=False,
+	)
+
+	def avg_truth():
+		def avg(start, end):
+			n = count(
+				"Sales Invoice",
+				"and is_return = 0 and posting_date between %(start)s and %(end)s",
+				start=start,
+				end=end,
+			)
+			t = total(
+				"Sales Invoice",
+				"base_net_total",
+				"and is_return = 0 and posting_date between %(start)s and %(end)s",
+				start=start,
+				end=end,
+			)
+			return t / n if n else 0
+
+		return {"value": avg(r.month_start, r.as_of), "previous": avg(r.last_start, same_end)}
+
+	case(
+		"sales",
+		"avg_invoice_mtd",
+		"What is the average invoice this month, against the same days last month?",
+		lambda k: {"value": k["value"], "previous": k["previous"]},
+		avg_truth,
+	)
+
+	case(
+		"buying",
+		"purchases_mtd",
+		"What are this month's purchases, against the same days last month?",
+		lambda k: {"value": k["value"], "previous": k["previous"]},
+		pair("Purchase Invoice", "base_net_total", "posting_date"),
+	)
+	case(
+		"buying",
+		"open_pos",
+		"What is the value of open purchase orders?",
+		lambda k: {"value": k["value"], "count": k["count"]},
+		lambda: {
+			"value": total(
+				"Purchase Order",
+				"base_net_total",
+				"and status in ('To Receive and Bill', 'To Receive', 'To Bill')",
+			),
+			"count": count(
+				"Purchase Order", "and status in ('To Receive and Bill', 'To Receive', 'To Bill')"
+			),
+		},
+	)
+	case(
+		"buying",
+		"pos_late",
+		"How many purchase orders are late?",
+		lambda k: k["value"],
+		lambda: count(
+			"Purchase Order",
+			"and status in ('To Receive and Bill', 'To Receive') and schedule_date < %(today)s and per_received < 100",
+			today=r.as_of,
+		),
+	)
+
+	def sle(where, **params):
+		return _amount(
+			f"""select sum(stock_value_difference) from `tabStock Ledger Entry`
+			where is_cancelled = 0 and company = %(company)s {where}""",
+			company=c,
+			**params,
+		)
+
+	def bins():
+		return _amount(
+			"""select sum(b.stock_value) from `tabBin` b join `tabWarehouse` w on w.name = b.warehouse
+			where w.company = %(company)s""",
+			company=c,
+		)
+
+	case(
+		"stock",
+		"stock_value",
+		"What is the stock worth, against 30 days ago?",
+		lambda k: {"value": k["value"], "previous": k["previous"]},
+		lambda: {
+			"value": sle("and posting_date <= %(on)s", on=r.as_of),
+			"previous": sle("and posting_date <= %(on)s", on=add_days(r.as_of, -30)),
+		},
+	)
+	case(
+		"stock",
+		"stock_value",
+		"Does the stock value agree with the Bin balances the Stock Balance report is built on?",
+		lambda k: k["value"],
+		bins,
+	)
+	cases[-1].id = "stock.card.stock_value_vs_bins"
+	case(
+		"stock",
+		"stock_received_mtd",
+		"How much stock value came in this month?",
+		lambda k: {"value": k["value"], "previous": k["previous"]},
+		lambda: {
+			"value": sle(
+				"and stock_value_difference > 0 and posting_date between %(start)s and %(end)s",
+				start=r.month_start,
+				end=r.as_of,
+			),
+			"previous": sle(
+				"and stock_value_difference > 0 and posting_date between %(start)s and %(end)s",
+				start=r.last_start,
+				end=same_end,
+			),
+		},
+	)
+	case(
+		"stock",
+		"stock_issued_mtd",
+		"How much stock value went out this month?",
+		lambda k: {"value": k["value"], "previous": k["previous"]},
+		lambda: {
+			"value": -sle(
+				"and stock_value_difference < 0 and posting_date between %(start)s and %(end)s",
+				start=r.month_start,
+				end=r.as_of,
+			),
+			"previous": -sle(
+				"and stock_value_difference < 0 and posting_date between %(start)s and %(end)s",
+				start=r.last_start,
+				end=same_end,
+			),
+		},
+	)
+
+	def slow():
+		row = frappe.db.sql(
+			"""select count(*), coalesce(sum(t.val), 0) from (
+				select item_code, sum(actual_qty) qty, sum(stock_value_difference) val
+				from `tabStock Ledger Entry` where is_cancelled = 0 and company = %(company)s and posting_date <= %(on)s
+				group by item_code having sum(actual_qty) > 0) t
+			where not exists (
+				select 1 from `tabStock Ledger Entry` o where o.item_code = t.item_code and o.is_cancelled = 0
+				and o.company = %(company)s and o.actual_qty < 0 and o.posting_date between %(since)s and %(on)s)""",
+			{"company": c, "on": r.as_of, "since": add_days(r.as_of, -90)},
+		)[0]
+		return {"value": int(row[0]), "amount": flt(row[1])}
+
+	case(
+		"stock",
+		"slow_movers",
+		"How many items in stock have had no issue in 90 days?",
+		lambda k: {"value": k["value"], "amount": k["amount"]},
+		slow,
+	)
+
+	case(
+		"hr",
+		"active_employees",
+		"How many employees are active?",
+		lambda k: k["value"],
+		lambda: count("Employee", "and status = 'Active'", docstatus="1 = 1 and"),
+	)
+	case(
+		"hr",
+		"present_today",
+		"How many are present today?",
+		lambda k: k["value"],
+		lambda: count(
+			"Attendance",
+			"and attendance_date = %(on)s and status in ('Present', 'Work From Home')",
+			on=r.as_of,
+		),
+	)
+	case(
+		"hr",
+		"joiners_mtd",
+		"How many joined this month?",
+		lambda k: {"value": k["value"], "previous": k["previous"]},
+		lambda: {
+			"value": count(
+				"Employee",
+				"and date_of_joining between %(start)s and %(end)s",
+				docstatus="1 = 1 and",
+				start=r.month_start,
+				end=r.as_of,
+			),
+			"previous": count(
+				"Employee",
+				"and date_of_joining between %(start)s and %(end)s",
+				docstatus="1 = 1 and",
+				start=r.last_start,
+				end=same_end,
+			),
+		},
+	)
+
+	def open_opps():
+		rows = frappe.db.sql(
+			"""select sum(opportunity_amount * coalesce(nullif(conversion_rate, 0), 1)),
+			sum(opportunity_amount * coalesce(nullif(conversion_rate, 0), 1) * probability / 100), count(*)
+			from `tabOpportunity` where company = %(company)s and status in ('Open', 'Quotation', 'Replied')""",
+			{"company": c},
+		)[0]
+		return {"value": flt(rows[0]), "weighted": flt(rows[1]), "count": int(rows[2])}
+
+	case(
+		"crm",
+		"open_opportunities",
+		"What are the open opportunities worth, and weighted by probability?",
+		lambda k: {"value": k["value"], "weighted": k["weighted"], "count": k["count"]},
+		open_opps,
+	)
+	case(
+		"crm",
+		"new_leads_mtd",
+		"How many new leads this month?",
+		lambda k: {"value": k["value"], "previous": k["previous"]},
+		lambda: {
+			"value": count(
+				"Lead",
+				"and date(creation) between %(start)s and %(end)s",
+				docstatus="1 = 1 and",
+				start=r.month_start,
+				end=r.as_of,
+			),
+			"previous": count(
+				"Lead",
+				"and date(creation) between %(start)s and %(end)s",
+				docstatus="1 = 1 and",
+				start=r.last_start,
+				end=same_end,
+			),
+		},
+	)
+
+	case(
+		"support",
+		"open_tickets",
+		"How many tickets are open?",
+		lambda k: k["value"],
+		lambda: count("Issue", "and status not in ('Resolved', 'Closed')", docstatus="1 = 1 and"),
+	)
+	case(
+		"support",
+		"past_sla",
+		"How many open tickets are past their SLA?",
+		lambda k: k["value"],
+		lambda: count(
+			"Issue",
+			"and status not in ('Resolved', 'Closed') and agreement_status = 'Failed'",
+			docstatus="1 = 1 and",
+		),
+	)
+	case(
+		"support",
+		"opened_7d",
+		"How many tickets were opened in the last 7 days, against the 7 before?",
+		lambda k: {"value": k["value"], "previous": k["previous"]},
+		lambda: {
+			"value": count(
+				"Issue",
+				"and opening_date between %(start)s and %(end)s",
+				docstatus="1 = 1 and",
+				start=add_days(r.as_of, -6),
+				end=r.as_of,
+			),
+			"previous": count(
+				"Issue",
+				"and opening_date between %(start)s and %(end)s",
+				docstatus="1 = 1 and",
+				start=add_days(r.as_of, -13),
+				end=week_ago,
+			),
+		},
+	)
+
+	def chart_case(dept, key, question, ask, truth):
+		def read():
+			chart = r.department_chart(dept, key)
+			return None if chart is None else ask(chart)
+
+		def expected():
+			return None if r.department_chart(dept, key) is None else truth()
+
+		cases.append(
+			Case(f"{dept}.chart.{key}", "department", question, "business_dashboard", read, expected)
+		)
+
+	def orders_months():
+		rows = frappe.db.sql(
+			"""select concat(year(transaction_date), '-', lpad(month(transaction_date), 2, '0')), sum(base_net_total)
+			from `tabSales Order` where docstatus = 1 and company = %(company)s and transaction_date between %(start)s and %(end)s
+			group by 1""",
+			{"company": c, "start": r.first_of_year, "end": r.as_of},
+		)
+		totals = {k: flt(v) for k, v in rows}
+		return [
+			round(totals.get(f"{d.year}-{d.month:02d}", 0.0), 2)
+			for d in (get_first_day(add_months(r.as_of, -b)) for b in range(11, -1, -1))
+		]
+
+	chart_case(
+		"sales",
+		"orders_by_month",
+		"What were the orders in each of the last 12 months?",
+		lambda ch: ch["series"][0]["values"],
+		orders_months,
+	)
+
+	def warehouses():
+		rows = frappe.db.sql(
+			"""select warehouse, sum(stock_value_difference) v from `tabStock Ledger Entry`
+			where is_cancelled = 0 and company = %(company)s and posting_date <= %(on)s group by warehouse having v > 0
+			order by v desc limit 8""",
+			{"company": c, "on": r.as_of},
+		)
+		return [round(flt(v), 2) for _w, v in rows]
+
+	chart_case(
+		"stock",
+		"stock_by_warehouse",
+		"Which warehouses hold the stock, by value?",
+		lambda ch: ch["series"][0]["values"],
+		warehouses,
+	)
+	chart_case(
+		"hr",
+		"headcount_by_department",
+		"How many active employees are in each department?",
+		lambda ch: sum(ch["series"][0]["values"]),
+		lambda: count("Employee", "and status = 'Active'", docstatus="1 = 1 and"),
+	)
+	return cases
+
+
 # ------------------------------------------------------------------ entry points
 
 
@@ -1312,6 +1842,8 @@ def build_cases(company, as_of):
 		*_basis_cases(r),
 		*_dashboard_cases(r),
 		*_compare_cases(r),
+		*_cash_flow_cases(r),
+		*_department_cases(r),
 		*_report_file_cases(r),
 	]
 

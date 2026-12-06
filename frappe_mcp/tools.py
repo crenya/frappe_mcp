@@ -21,6 +21,7 @@ from frappe_mcp.bank_tools import BANK_TOOLS
 from frappe_mcp.basis import answer_basis
 from frappe_mcp.business_tools import BUSINESS_TOOLS
 from frappe_mcp.buying_tools import BUYING_TOOLS
+from frappe_mcp.cash_flow_tools import CASH_FLOW_TOOLS
 from frappe_mcp.compare_tools import COMPARE_TOOLS
 from frappe_mcp.compliance_status import COMPLIANCE_TOOLS
 from frappe_mcp.dashboard_tools import DASHBOARD_TOOLS
@@ -803,6 +804,7 @@ TOOLS.update(DASHBOARD_TOOLS)
 TOOLS.update(COMPARE_TOOLS)
 TOOLS.update(COMPLIANCE_TOOLS)
 TOOLS.update(BANK_TOOLS)
+TOOLS.update(CASH_FLOW_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)

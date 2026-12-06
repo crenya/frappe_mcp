@@ -266,7 +266,7 @@ class TestChatPage(FrappeTestCase):
 		self.assertTrue(config["csrf_token"])
 		self.assertTrue(config["origin"].startswith("http"))
 		self.assertTrue(config["site_label"])
-		self.assertTrue(context.js_file.startswith("/assets/frappe_mcp/crenyamcp_web/index"))
+		self.assertTrue(context.js_file.startswith("/assets/frappe_mcp/crenyamcp_web/"))
 
 	def test_config_cannot_close_its_script_tag(self):
 		_settings(desk_chat=1)
@@ -280,37 +280,47 @@ class TestChatPage(FrappeTestCase):
 		self.assertIn(json.loads(self._context(theme="<x>").config_json)["theme"], ("light", "dark", "auto"))
 
 	def test_manifest_names_the_bundle_files(self):
+		"""Works on a scratch folder, never on the shipped bundle."""
+		import tempfile
+
 		from frappe_mcp.www import crenyamcp
 
-		folder = frappe.get_app_path("frappe_mcp", "public", "crenyamcp_web")
-		made = []
-		try:
-			for name in ("index.1a2b3c.js", "index.4d5e6f.css", "manifest.json"):
-				made.append(os.path.join(folder, name))
-			with open(made[0], "w") as f:
-				f.write("//")
-			with open(made[1], "w") as f:
-				f.write("/**/")
-			with open(made[2], "w") as f:
-				json.dump({"index.js": "index.1a2b3c.js", "index.css": "../../index.4d5e6f.css"}, f)
-			js, css = crenyamcp.bundle_files()
-			self.assertIn("index.1a2b3c.js", js)
-			self.assertIn("index.4d5e6f.css", css)  # a name only, never a path out of the folder
-			with open(made[2], "w") as f:
-				json.dump(
-					{"index.html": {"file": "index.1a2b3c.js", "css": ["index.4d5e6f.css"], "isEntry": True}},
-					f,
+		with tempfile.TemporaryDirectory() as folder:
+
+			def write(name, text):
+				with open(os.path.join(folder, name), "w") as f:
+					f.write(text)
+
+			with patch("frappe_mcp.www.crenyamcp.frappe.get_app_path", return_value=folder):
+				write("index.js", "//")
+				write("index.css", "/**/")
+				js, css = crenyamcp.bundle_files()
+				self.assertIn("/index.js", js)
+				self.assertIn("/index.css", css)
+				write("index.1a2b3c.js", "//")
+				write("index.4d5e6f.css", "/**/")
+				write(
+					"manifest.json",
+					json.dumps({"index.js": "index.1a2b3c.js", "index.css": "../../index.4d5e6f.css"}),
 				)
-			js, css = crenyamcp.bundle_files()
-			self.assertIn("index.1a2b3c.js", js)
-			self.assertIn("index.4d5e6f.css", css)
-		finally:
-			for path in made:
-				if os.path.exists(path):
-					os.remove(path)
-		js, css = crenyamcp.bundle_files()
-		self.assertIn("/index.js", js)
-		self.assertIn("/index.css", css)
+				js, css = crenyamcp.bundle_files()
+				self.assertIn("index.1a2b3c.js", js)
+				self.assertIn("index.4d5e6f.css", css)  # a name only, never a path out of the folder
+				write(
+					"manifest.json",
+					json.dumps(
+						{
+							"src/web/main.tsx": {
+								"file": "index.1a2b3c.js",
+								"css": ["index.4d5e6f.css"],
+								"isEntry": True,
+							}
+						}
+					),
+				)
+				js, css = crenyamcp.bundle_files()
+				self.assertIn("index.1a2b3c.js", js)
+				self.assertIn("index.4d5e6f.css", css)
 
 	def test_the_page_renders(self):
 		_settings(desk_chat=1)
@@ -318,7 +328,7 @@ class TestChatPage(FrappeTestCase):
 		self.assertIn('id="crenyamcp-config"', html)
 		match = re.search(r'type="application/json">(.*?)</script>', html, re.S)
 		self.assertEqual(json.loads(match.group(1))["user"], "Administrator")
-		self.assertIn("crenyamcp_web/index.js", html)
+		self.assertRegex(html, r'src="/assets/frappe_mcp/crenyamcp_web/[^"/]+\.js\?v=')
 		_settings(desk_chat=0)
 		html = frappe.render_template("frappe_mcp/www/crenyamcp.html", self._context())
 		self.assertIn("not switched on", html)

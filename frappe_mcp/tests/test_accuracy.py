@@ -135,14 +135,14 @@ class TestAccuracyCheck(FrappeTestCase):
 		out = self.result
 		self.assertEqual(set(out), {"site", "company", "as_of", "passed", "failed", "cases"})
 		self.assertEqual((out["company"], out["as_of"]), (self.company, today()))
-		self.assertTrue(30 <= len(out["cases"]) <= 50)
+		self.assertTrue(30 <= len(out["cases"]) <= 60)
 		ids = [c["id"] for c in out["cases"]]
 		self.assertEqual(len(ids), len(set(ids)))
 		for c in out["cases"]:
 			self.assertEqual(set(c), {"id", "area", "question", "tool", "got", "expected", "ok", "note"})
 		self.assertEqual(
 			{c["area"] for c in out["cases"]},
-			{"sales", "receivables", "payables", "cash", "stock", "buying", "basis", "dashboard"},
+			{"sales", "receivables", "payables", "cash", "stock", "buying", "basis", "dashboard", "compare"},
 		)
 
 	def test_the_seeded_figures_are_in_the_answers(self):

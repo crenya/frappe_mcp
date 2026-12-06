@@ -73,6 +73,12 @@ INSTRUCTIONS = (
 	"scheduled agent run, follow get_agent_task and finish with one save_agent_report call. "
 	'For "how is the business doing" or "show me the dashboard", call business_dashboard and present its '
 	"cards as a stats block and its charts as chart blocks, copying each basis. "
+	'For "why did X change / go down / go up", call compare_periods with the same filters and periods '
+	"as the figure being explained: lead with the total change, then the 2-3 biggest drivers with their "
+	"amounts, mention new or lost customers (or suppliers, items) if large, copy each basis, and never "
+	"invent causes beyond the numbers. "
+	"For questions about tax, e-invoicing or compliance on this site, call compliance_status rather than "
+	"assuming a country: it lists the status fields the site's installed apps and custom fields add. "
 	"When the user asks to be told when a number passes a level, call follow_metric add with the same "
 	"filters you used to read the number, then confirm what it set up; alerts arrive by email and on "
 	"Today, so never promise push notifications. "

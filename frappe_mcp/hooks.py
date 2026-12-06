@@ -285,11 +285,15 @@ after_request = ["frappe_mcp.oauth.after_request"]
 
 # write-safety rules for documents saved while an MCP tool runs (no-ops otherwise)
 doc_events = {
+	"Custom Field": {
+		"on_update": "frappe_mcp.compliance_status.clear_cache",
+		"on_trash": "frappe_mcp.compliance_status.clear_cache",
+	},
 	"*": {
 		"validate": "frappe_mcp.safety.validate",
 		"before_submit": "frappe_mcp.safety.before_submit",
 		"before_cancel": "frappe_mcp.safety.before_cancel",
-	}
+	},
 }
 
 scheduler_events = {

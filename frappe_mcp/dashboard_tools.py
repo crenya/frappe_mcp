@@ -416,20 +416,42 @@ CARD_ORDER = (
 CHART_ORDER = ("sales_by_month", "receivables_ageing", "top_customers_mtd")
 
 
-def _cache_key(company, as_of):
-	return f"frappe_mcp:dashboard:{frappe.session.user}:{company}:{as_of}"
+def _cache_key(company, as_of, department="business"):
+	key = f"frappe_mcp:dashboard:{frappe.session.user}:{company}:{as_of}"
+	return key if department == "business" else f"{key}:{department}"
 
 
-def business_dashboard(*, company=None, as_of=None):
+def business_dashboard(*, company=None, as_of=None, department="business"):
+	from frappe_mcp import department_dashboards
+
+	department = (department or "business").strip().lower()
+	if department not in department_dashboards.DEPARTMENTS:
+		raise ToolError(
+			_("department must be one of: {0}").format(", ".join(department_dashboards.DEPARTMENTS))
+		)
 	as_of = _as_of(as_of)
 	company = _company_for(company)
-	key = _cache_key(company, as_of)
+	if department != "business":
+		department_dashboards.check_available(department)
+	key = _cache_key(company, as_of, department)
 	cached = frappe.cache.get_value(key)
 	if cached:
 		return cached
 
 	currency = frappe.get_cached_value("Company", company, "default_currency")
-	out = {"company": company, "currency": currency, "as_of": str(as_of), "cards": [], "charts": []}
+	out = {
+		"company": company,
+		"currency": currency,
+		"as_of": str(as_of),
+		"department": department,
+		"cards": [],
+		"charts": [],
+	}
+	if department != "business":
+		out["skipped"] = department_dashboards.build(department, company, as_of, currency, out)
+		result = jsonable(out)
+		frappe.cache.set_value(key, result, expires_in_sec=CACHE_SECONDS)
+		return result
 	skipped = []
 	for step in (
 		lambda: _sales(company, as_of, currency, out, skipped),
@@ -460,7 +482,9 @@ DASHBOARD_TOOLS = {
 			"and bank balance and stock lines below reorder level, plus charts of sales by month, "
 			"receivables by age and top customers this month. Each figure carries a basis for checking it "
 			"against the records. Only what the user may read is computed; the rest is listed in skipped. "
-			"Cached for five minutes."
+			"Cached for five minutes. department picks the view: business (default), or sales, buying, "
+			"stock, hr, crm or support, each with its own 4-7 cards and 2-3 charts in the same shape "
+			"(offered only when the site has the DocTypes; hr shows no payroll or salary figures)."
 		),
 		"inputSchema": schema(
 			{
@@ -469,6 +493,11 @@ DASHBOARD_TOOLS = {
 					"description": "Company name, default the user's default company",
 				},
 				"as_of": {"type": "string", "description": "YYYY-MM-DD, default today"},
+				"department": {
+					"type": "string",
+					"enum": ["business", "sales", "buying", "stock", "hr", "crm", "support"],
+					"description": "Which dashboard, default business",
+				},
 			}
 		),
 	},

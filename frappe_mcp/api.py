@@ -72,7 +72,12 @@ INSTRUCTIONS = (
 	"summary email with morning_summary when they ask for a daily summary or to stop it. For a "
 	"scheduled agent run, follow get_agent_task and finish with one save_agent_report call. "
 	'For "how is the business doing" or "show me the dashboard", call business_dashboard and present its '
-	"cards as a stats block and its charts as chart blocks, copying each basis. "
+	"cards as a stats block and its charts as chart blocks, copying each basis. For a department view "
+	"(sales, buying, stock, hr, crm or support) call business_dashboard with department; a department "
+	"the site lacks is refused with what it needs, and hr never shows payroll or salary. "
+	'For "cash flow", "where did the money go" or a bank balance waterfall, call cash_flow and show its '
+	"chart spec (type waterfall: labels, Net series, start and end balance) as a chart block with its "
+	"basis, then the months table and the top sources of money in and out. "
 	'For "why did X change / go down / go up", call compare_periods with the same filters and periods '
 	"as the figure being explained: lead with the total change, then the 2-3 biggest drivers with their "
 	"amounts, mention new or lost customers (or suppliers, items) if large, copy each basis, and never "
@@ -81,7 +86,10 @@ INSTRUCTIONS = (
 	"lines (read from the file), show matched lines, statement lines missing from the books and book "
 	"entries missing from the statement, propose entries for the missing lines and post them only after "
 	"the user agrees, then clear the matched vouchers (clearance_date is read-only on the form and is set "
-	"only through Bank Clearance). Before posting anything for a bank line, check it is not already in the "
+	"only through Bank Clearance). To load a statement into ERPNext's own Bank Reconciliation Tool, call "
+	"bank_statement_import with the lines (it needs a company Bank Account for the ledger account, and "
+	"skips lines already imported; never read out bank account numbers); auto_match true also "
+	"reconciles exact-amount matches. Before posting anything for a bank line, check it is not already in the "
 	"books (bank_reconciliation entries) so nothing is posted twice. Before creating an account, customer, "
 	"supplier or item, search for an existing one by name and number and use it instead of a duplicate. "
 	"When a field is read-only, do not try to write it: find the ERPNext tool or document that sets it. "

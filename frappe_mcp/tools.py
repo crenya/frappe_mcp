@@ -17,6 +17,7 @@ from frappe_mcp.actions import ACTION_TOOLS
 from frappe_mcp.agent_tasks import AGENT_TASK_TOOLS
 from frappe_mcp.apps import APP_MAP_TOOLS, app_tools
 from frappe_mcp.attachments import ATTACHMENT_TOOLS
+from frappe_mcp.bank_tools import BANK_TOOLS
 from frappe_mcp.basis import answer_basis
 from frappe_mcp.business_tools import BUSINESS_TOOLS
 from frappe_mcp.buying_tools import BUYING_TOOLS
@@ -801,6 +802,7 @@ TOOLS.update(DAY_TOOLS)
 TOOLS.update(DASHBOARD_TOOLS)
 TOOLS.update(COMPARE_TOOLS)
 TOOLS.update(COMPLIANCE_TOOLS)
+TOOLS.update(BANK_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)

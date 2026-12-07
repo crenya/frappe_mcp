@@ -181,9 +181,9 @@
   {
    "fieldname": "desk_chat",
    "fieldtype": "Check",
-   "label": "Show crenyaMCP chat in the desk",
+   "label": "Show Crenya chat in the desk",
    "default": "0",
-   "description": "Adds the crenyaMCP chat as a side panel in the ERPNext desk (Cmd/Ctrl+I) and as a full page at /crenyamcp. On Frappe v16 it replaces the built-in Flow assistant. People sign in to Crenya AI in the chat; the server holds no AI keys."
+   "description": "Adds the Crenya chat as a side panel in the ERPNext desk (Cmd/Ctrl+I) and as a full page at /crenyamcp. On Frappe v16 it replaces the built-in Flow assistant. People sign in to Crenya AI in the chat; the server holds no AI keys."
   },
   {
    "fieldname": "desk_chat_roles",

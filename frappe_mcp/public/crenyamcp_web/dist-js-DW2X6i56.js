@@ -1,0 +1,1 @@
+import{o as e}from"./main-B1dk-_Xh.js";async function t(t){return await e(`deep-link://new-url`,e=>{t(e.payload)})}export{t as onOpenUrl};

@@ -351,6 +351,14 @@ class _Fields:
 		self.meta, self.permlevels = meta, permlevels
 		self.child_meta, self.child_permlevels = child_meta, child_permlevels
 
+	def meta_of(self, name):
+		"""The DocType meta that holds field `name` as resolve() reads it (the child row's or the parent's)."""
+		if self.child_meta is None:
+			return self.meta
+		if name.startswith("parent."):
+			return self.meta
+		return self.child_meta if self.child_meta.get_field(name) else self.meta
+
 	def resolve(self, name):
 		"""(fieldtype, sql column, output name)."""
 		if not isinstance(name, str):
@@ -369,6 +377,71 @@ class _Fields:
 			except ToolError:
 				raise child_error from None
 			return fieldtype, f"`tab{self.meta.name}`.`{name}`", name
+
+
+# most records whose names are looked up for one answer
+MAX_TITLE_LOOKUPS = 500
+
+
+def _equals_filter(filters, fieldname):
+	"""The value `fieldname` is pinned to by an '=' filter (dict or list form), or None."""
+	if isinstance(filters, dict):
+		v = filters.get(fieldname)
+		if isinstance(v, list | tuple):
+			return v[1] if len(v) == 2 and v[0] == "=" else None
+		return v if isinstance(v, str) else None
+	for f in filters or []:
+		if isinstance(f, list | tuple) and len(f) >= 3 and f[-3] == fieldname and f[-2] == "=":
+			return f[-1] if isinstance(f[-1], str) else None
+	return None
+
+
+def link_titles(meta, fieldname, values, filters=None):
+	"""{id: title} for the records a Link field points at, where their DocType has a title field (customer
+	name, supplier name, employee name, item name) that differs from the ID. Many sites number their
+	customers (300007), so an answer that only carries the ID is unreadable. A Dynamic Link (party) is
+	followed when the filters pin its type (party_type = Customer). Only titles the user may read; {} when
+	there are none."""
+	df = meta.get_field(fieldname)
+	if not df or not df.options:
+		return {}
+	target = df.options
+	if df.fieldtype == "Dynamic Link":
+		target = _equals_filter(filters, df.options)
+	elif df.fieldtype != "Link":
+		return {}
+	if not target or is_blocked(target) or not frappe.db.exists("DocType", target):
+		return {}
+	target_meta = frappe.get_meta(target)
+	title = target_meta.title_field
+	title_df = target_meta.get_field(title) if title and title != "name" else None
+	if not title_df or target_meta.issingle:
+		return {}
+	levels = readable_permlevels(target_meta)
+	if levels is not None and (title_df.permlevel or 0) not in levels:
+		return {}
+	names = list(dict.fromkeys(v for v in values if isinstance(v, str) and v))[:MAX_TITLE_LOOKUPS]
+	if not names:
+		return {}
+	try:
+		rows = frappe.get_list(
+			target, filters={"name": ["in", names]}, fields=["name", title], limit_page_length=len(names)
+		)
+	except frappe.PermissionError:
+		frappe.clear_last_message()
+		return {}
+	return {r.name: r.get(title) for r in rows if r.get(title) and r.get(title) != r.name}
+
+
+def _add_titles(rows, meta, fieldname, key, filters):
+	"""Put the record's name next to its ID in each row, as <key>_title, where it differs."""
+	titles = link_titles(meta, fieldname, [r.get(key) for r in rows], filters)
+	if titles:
+		for r in rows:
+			t = titles.get(r.get(key))
+			if t:
+				r[f"{key}_title"] = t
+	return rows
 
 
 def _aggregate_select(function, column, alias, qualified):
@@ -513,6 +586,9 @@ def aggregate(
 		order_by=order_by or (f"{aliases[0]} desc" if group_by is not None else None),
 		limit_page_length=limit,
 	)
+	if group_by is not None:
+		field = group_by[len("parent.") :] if group_by.startswith("parent.") else group_by
+		_add_titles(rows, fields_of.meta_of(group_by), field, group_key, asked)
 	return jsonable(
 		{
 			"doctype": doctype,
@@ -722,6 +798,9 @@ TOOLS = {
 		"description": (
 			"Compute sum/avg/min/max/count over a DocType, optionally grouped by one field. "
 			"Result columns are named '<function>_<field>' (e.g. sum_grand_total, count_name). "
+			"Grouped by a link (customer, supplier, employee, item), each row also carries "
+			"'<group_by>_title' with the record's name (customer_title: 'Al Noor Trading'); show that "
+			"name, with the ID after it when they differ, never the ID alone. "
 			"For trends, group_by a date field with period day/week/month/quarter/year (e.g. sales by "
 			"month: group_by posting_date, period month); rows then carry 'period' like 2026-04 or "
 			"2026-Q2, oldest first, and limit keeps the latest periods. For line-item questions (sales by "

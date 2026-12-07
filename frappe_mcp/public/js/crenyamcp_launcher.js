@@ -300,13 +300,38 @@
 		}
 	});
 
+	// "/app/sales-invoice?docstatus=1&posting_date=2026-12-07" -> ["sales-invoice", {docstatus: "1", ...}]:
+	// the route's parts, then its filters as an object. Given as one string, the desk escapes the "?"
+	// and looks for a page called "sales-invoice?docstatus=..." (v15, and v16 for a one-part route)
+	function route_args(path) {
+		var at = path.indexOf("?");
+		var hash = path.indexOf("#");
+		var end = hash >= 0 ? hash : path.length;
+		var route = path.slice(0, at >= 0 ? at : end).replace(/^\/(app|desk)\/?/, "");
+		var parts = route.split("/").filter(Boolean).map(function (p) {
+			try {
+				return decodeURIComponent(p);
+			} catch (e) {
+				return p;
+			}
+		});
+		if (at >= 0) {
+			var options = {};
+			new URLSearchParams(path.slice(at + 1, end)).forEach(function (v, k) {
+				options[k] = v;
+			});
+			if (Object.keys(options).length) parts.push(options);
+		}
+		return parts;
+	}
+
 	// the chat asks the desk to open a document or a page of this site
 	function navigate(data) {
 		try {
 			if (Array.isArray(data.route) && window.frappe && frappe.set_route) {
 				frappe.set_route.apply(frappe, data.route.map(String));
 			} else if (typeof data.path === "string" && /^\/(app|desk)(\/|$)/.test(data.path)) {
-				if (window.frappe && frappe.set_route) frappe.set_route(data.path.replace(/^\/(app|desk)\/?/, ""));
+				if (window.frappe && frappe.set_route) frappe.set_route.apply(frappe, route_args(data.path));
 				else location.assign(data.path);
 			}
 		} catch (e) {

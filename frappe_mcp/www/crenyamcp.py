@@ -21,7 +21,7 @@ def get_context(context):
 		raise frappe.Redirect
 
 	context.no_cache = 1
-	context.title = "crenyaMCP"
+	context.title = "Crenya"
 	context.embed = 1 if frappe.form_dict.get("embed") in ("1", 1, "true") else 0
 	allowed, reason = desk_chat.access(user)
 	context.blocked = "" if allowed else _blocked_message(reason)
@@ -40,9 +40,9 @@ def get_context(context):
 def _blocked_message(reason):
 	if reason == "off":
 		return _(
-			"The crenyaMCP chat is not switched on for this site. Ask a System Manager to turn on Show crenyaMCP chat in the desk in MCP Settings."
+			"The Crenya chat is not switched on for this site. Ask a System Manager to turn on Show Crenya chat in the desk in MCP Settings."
 		)
-	return _("You are not allowed to use the crenyaMCP chat. Ask a System Manager for access.")
+	return _("You are not allowed to use the Crenya chat. Ask a System Manager for access.")
 
 
 def _theme():

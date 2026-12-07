@@ -143,6 +143,12 @@ class TestDeskChat(FrappeTestCase):
 		self.assertNotIn("<b>MCP</b>", js)
 		self.assertNotRegex(js, r"['\">]crenyaMCP['\"<]")
 
+	def test_open_in_erpnext_keeps_filters_apart(self):
+		# a link with filters reaches frappe.set_route as parts plus an object, never one string with "?"
+		js = open(frappe.get_app_path("frappe_mcp", "public", "js", LAUNCHER)).read()
+		self.assertIn("frappe.set_route.apply(frappe, route_args(data.path))", js)
+		self.assertIn("new URLSearchParams(", js)
+
 	def test_only_desk_html_pages(self):
 		_settings(desk_chat=1)
 		self.assertNotIn(LAUNCHER, self._body(path="/login"))

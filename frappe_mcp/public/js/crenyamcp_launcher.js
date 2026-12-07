@@ -15,7 +15,7 @@
 	var MIN_PAGE_WIDTH = 880;
 	var PHONE_WIDTH = 640;
 	var SLIDE_MS = 200;
-	var LABEL = "Crenya";
+	var LABEL = "crenya";
 	var MARK =
 		'<svg class="crenyamcp-mark" viewBox="0 0 256 256" width="16" height="16" aria-hidden="true">' +
 		'<path d="M16.6 116.3A112 112 0 0 1 116.3 16.6L121.1 62.4A66 66 0 0 0 62.4 121.1Z" fill="#513AAF" stroke="#513AAF" stroke-width="10" stroke-linejoin="round"/>' +

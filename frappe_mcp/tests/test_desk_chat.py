@@ -136,6 +136,13 @@ class TestDeskChat(FrappeTestCase):
 		_settings(desk_chat=1)
 		self.assertNotIn(LAUNCHER, self._body(user="Guest"))
 
+	def test_launcher_says_crenya(self):
+		# in the desk the chat is called Crenya: button, panel header and page alike
+		js = open(frappe.get_app_path("frappe_mcp", "public", "js", LAUNCHER)).read()
+		self.assertIn('var LABEL = "Crenya";', js)
+		self.assertNotIn("<b>MCP</b>", js)
+		self.assertNotRegex(js, r"['\">]crenyaMCP['\"<]")
+
 	def test_only_desk_html_pages(self):
 		_settings(desk_chat=1)
 		self.assertNotIn(LAUNCHER, self._body(path="/login"))

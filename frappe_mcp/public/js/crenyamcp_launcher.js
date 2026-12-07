@@ -69,8 +69,6 @@
 		".head { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 14px; flex: none; border-bottom: 1px solid var(--border-color, rgba(128,128,128,.25)); }" +
 		".head svg.crenyamcp-mark { flex: none; }" +
 		".title { flex: 1; font-weight: 600; letter-spacing: .01em; }" +
-		".title b { color: #513AAF; font-weight: 700; }" +
-		":host([data-theme='dark']) .title b { color: #a99bf0; }" +
 		".act { all: unset; box-sizing: border-box; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 6px; cursor: pointer; color: inherit; opacity: .7; }" +
 		".act:hover, .act:focus-visible { opacity: 1; background: rgba(128,128,128,.16); }" +
 		".act:focus-visible { outline: 2px solid #513AAF; outline-offset: -2px; }" +
@@ -97,7 +95,7 @@
 			'" inert>' +
 			'<div class="head">' +
 			MARK +
-			'<div class="title">crenya<b>MCP</b></div>' +
+			'<div class="title">' + LABEL + "</div>" +
 			'<a class="act full" href="' +
 			PAGE +
 			'" target="_blank" rel="noopener" title="Open full page" aria-label="Open full page">' +

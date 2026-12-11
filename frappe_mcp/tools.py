@@ -26,6 +26,7 @@ from frappe_mcp.compare_tools import COMPARE_TOOLS
 from frappe_mcp.compliance_status import COMPLIANCE_TOOLS
 from frappe_mcp.dashboard_tools import DASHBOARD_TOOLS
 from frappe_mcp.day_tools import DAY_TOOLS
+from frappe_mcp.explain_tools import EXPLAIN_TOOLS
 from frappe_mcp.guards import (
 	NON_DATA_FIELDTYPES,
 	QUERY_ONLY_FIELDS,
@@ -886,6 +887,7 @@ TOOLS.update(COMPLIANCE_TOOLS)
 TOOLS.update(BANK_TOOLS)
 TOOLS.update(CASH_FLOW_TOOLS)
 TOOLS.update(VALUATION_TOOLS)
+TOOLS.update(EXPLAIN_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)

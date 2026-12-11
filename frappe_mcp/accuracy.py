@@ -628,6 +628,16 @@ def _receivable_cases(r):
 			compare=_top_matcher(everyone),
 		)
 	)
+	cases.append(
+		Case(
+			"receivables.explain_outstanding",
+			"receivables",
+			"Why is this invoice still outstanding?",
+			"explain_outstanding",
+			lambda: _outstanding_ask(c),
+			lambda: _outstanding_truth(c),
+		)
+	)
 	return cases
 
 
@@ -736,6 +746,14 @@ def _stock_cases(r):
 			lambda: _rate_ask(c),
 			lambda: _rate_truth(c),
 		),
+		Case(
+			"stock.vs_gl",
+			"stock",
+			"Why does Stock Balance not match Stock in Hand in the accounts?",
+			"explain_stock_vs_gl",
+			lambda: _stock_gl_ask(c, r.as_of),
+			lambda: _stock_gl_truth(c, r.as_of),
+		),
 	]
 
 
@@ -788,6 +806,76 @@ def _rate_ask(company):
 	)
 	line = next(x for x in result["lines"] if x["direction"] == "out")
 	return {"rate": round(line["rate_used"], 4), "qty_before": flt(line["before"]["qty"])}
+
+
+def _outstanding_invoice(company):
+	rows = frappe.db.sql(
+		"""select name from `tabSales Invoice`
+		where company = %(company)s and docstatus = 1 and outstanding_amount != 0
+		order by posting_date desc, creation desc limit 1""",
+		{"company": company},
+	)
+	return rows[0][0] if rows else None
+
+
+def _outstanding_truth(company):
+	name = _outstanding_invoice(company)
+	if not name:
+		return None
+	return round(
+		flt(
+			_value(
+				"""select sum(amount_in_account_currency) from `tabPayment Ledger Entry`
+				where against_voucher_type = 'Sales Invoice' and against_voucher_no = %(name)s and delinked = 0""",
+				name=name,
+			)
+		),
+		2,
+	)
+
+
+def _outstanding_ask(company):
+	name = _outstanding_invoice(company)
+	if not name:
+		return None
+	return _tool("explain_outstanding", {"voucher_type": "Sales Invoice", "voucher_no": name})["outstanding"]
+
+
+def _stock_gl_truth(company, as_of):
+	"""Stock ledger value and stock account balance per account, straight from the tables."""
+	from erpnext.stock import get_warehouse_account_map
+
+	by = {}
+	for name, w in get_warehouse_account_map(company).items():
+		if not w.is_group and w.account:
+			by.setdefault(w.account, []).append(name)
+	out = {}
+	for account, warehouses in by.items():
+		stock = flt(
+			_value(
+				"""select sum(stock_value_difference) from `tabStock Ledger Entry`
+				where company = %(c)s and is_cancelled = 0 and posting_date <= %(d)s and warehouse in %(w)s""",
+				c=company,
+				d=as_of,
+				w=tuple(warehouses),
+			)
+		)
+		books = flt(
+			_value(
+				"""select sum(debit) - sum(credit) from `tabGL Entry`
+				where company = %(c)s and is_cancelled = 0 and posting_date <= %(d)s and account = %(a)s""",
+				c=company,
+				d=as_of,
+				a=account,
+			)
+		)
+		out[account] = round(books - stock, 2)
+	return out
+
+
+def _stock_gl_ask(company, as_of):
+	result = _tool("explain_stock_vs_gl", {"company": company, "as_of": str(as_of), "days": 30})
+	return {a["account"]: a["difference"] for a in result["accounts"] if not a.get("no_warehouse")}
 
 
 def _stock_value_ask(r):

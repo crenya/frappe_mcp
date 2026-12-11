@@ -728,7 +728,66 @@ def _stock_cases(r):
 			lambda: _stock_value_ask(r),
 			lambda: {w: round(v, 2) for w, v in _stock_value_by_warehouse(c).items() if abs(v) > 0.005},
 		),
+		Case(
+			"stock.explain_rate",
+			"stock",
+			"Why does the last stock movement carry this rate?",
+			"explain_stock_rate",
+			lambda: _rate_ask(c),
+			lambda: _rate_truth(c),
+		),
 	]
+
+
+def _last_outgoing(company):
+	"""The company's latest stock movement out of a warehouse, straight from the ledger table."""
+	rows = frappe.db.sql(
+		"""select name, voucher_type, voucher_no, item_code, warehouse, actual_qty, stock_value_difference,
+			posting_datetime, creation
+		from `tabStock Ledger Entry`
+		where company = %(company)s and is_cancelled = 0 and actual_qty < 0
+		order by posting_datetime desc, creation desc limit 1""",
+		{"company": company},
+		as_dict=True,
+	)
+	return rows[0] if rows else None
+
+
+def _rate_truth(company):
+	sle = _last_outgoing(company)
+	if not sle:
+		return None
+	before = _value(
+		"""select qty_after_transaction from `tabStock Ledger Entry`
+		where item_code = %(item)s and warehouse = %(wh)s and is_cancelled = 0
+			and (posting_datetime < %(at)s or (posting_datetime = %(at)s and creation < %(created)s))
+		order by posting_datetime desc, creation desc limit 1""",
+		item=sle.item_code,
+		wh=sle.warehouse,
+		at=sle.posting_datetime,
+		created=sle.creation,
+	)
+	return {
+		"rate": round(abs(flt(sle.stock_value_difference) / flt(sle.actual_qty)), 4),
+		"qty_before": flt(before),
+	}
+
+
+def _rate_ask(company):
+	sle = _last_outgoing(company)
+	if not sle:
+		return None
+	result = _tool(
+		"explain_stock_rate",
+		{
+			"voucher_type": sle.voucher_type,
+			"voucher_no": sle.voucher_no,
+			"item_code": sle.item_code,
+			"warehouse": sle.warehouse,
+		},
+	)
+	line = next(x for x in result["lines"] if x["direction"] == "out")
+	return {"rate": round(line["rate_used"], 4), "qty_before": flt(line["before"]["qty"])}
 
 
 def _stock_value_ask(r):

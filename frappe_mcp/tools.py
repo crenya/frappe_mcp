@@ -29,6 +29,7 @@ from frappe_mcp.compare_tools import COMPARE_TOOLS
 from frappe_mcp.compliance_status import COMPLIANCE_TOOLS
 from frappe_mcp.dashboard_tools import DASHBOARD_TOOLS
 from frappe_mcp.day_tools import DAY_TOOLS
+from frappe_mcp.exchange_tools import EXCHANGE_TOOLS
 from frappe_mcp.explain_tools import EXPLAIN_TOOLS
 from frappe_mcp.gratuity_tools import GRATUITY_TOOLS
 from frappe_mcp.guards import (
@@ -908,6 +909,7 @@ TOOLS.update(ATTENDANCE_TOOLS)
 TOOLS.update(GRATUITY_TOOLS)
 TOOLS.update(TDS_TOOLS)
 TOOLS.update(BALANCE_SHEET_TOOLS)
+TOOLS.update(EXCHANGE_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)

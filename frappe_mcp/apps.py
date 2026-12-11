@@ -70,11 +70,12 @@ APP_GUIDES = {
 	"india_payroll": """India Payroll: TDS and Form 16 on top of Frappe HR: Form 16, TDS Challan, TDS Return (with deductees). Payroll access rules of MCP Settings apply.""",
 	"crm": """Frappe CRM (its own DocTypes, not ERPNext Lead / Opportunity):
 - CRM Lead (lead_name, organization, email, mobile_no, status, lead_owner, source, converted); statuses are records of CRM Lead Status.
-- CRM Deal (organization, status, deal_owner, probability, close_date); statuses are records of CRM Deal Status, so read them before filtering.
+- CRM Deal (organization, lead, status, deal_owner, probability, deal_value, expected_closure_date, closed_date); statuses are records of CRM Deal Status, each with a type (Open, Ongoing, On Hold, Won, Lost), so read them before filtering and use the type for "won" / "lost" / "open".
+- CRM Task (title, status Backlog / Todo / In Progress / Done / Canceled, priority Low / Medium / High, assigned_to, due_date); CRM Call Log (status Initiated / Ringing / In Progress / Completed / Failed / Busy / No Answer / Queued / Canceled, type Incoming / Outgoing).
 - CRM Organization, Contact, CRM Task, FCRM Note, CRM Call Log, CRM Product, CRM Territory, CRM Lost Reason.
 - When ERPNext CRM also exists, default to Frappe CRM for "deals".""",
 	"helpdesk": """Helpdesk:
-- HD Ticket (subject, status, priority, ticket_type, agent_group, customer, raised_by, opening_date, resolution_by, first_responded_on, _assign). Statuses can be records of HD Ticket Status. Breached = resolution_by passed and not resolved or closed.
+- HD Ticket (subject, status, priority, ticket_type, agent_group, customer, raised_by, opening_date, resolution_by, first_responded_on, agreement_status, status_category, _assign). status and priority are links: HD Ticket Status records have a category (Open, Paused, Resolved), so filter on status_category for "open" / "resolved"; priorities are HD Ticket Priority records (Urgent, High, Medium, Low by default). agreement_status: First Response Due, Resolution Due, Failed, Fulfilled, Paused. Breached = resolution_by passed and not resolved or closed.
 - HD Agent, HD Team, HD Customer, HD Service Level Agreement, HD Article (knowledge base), HD Saved Reply.
 - support_queue summarises the queue in one call.""",
 	"lending": """Lending:
@@ -91,16 +92,21 @@ APP_GUIDES = {
 	"payments": """Payments: gateway settings (Razorpay Settings, Stripe Settings, PayPal Settings, Braintree Settings, GoCardless Settings, Mpesa Settings, Paytm Settings, Paymob Settings) and Payment Gateway. Payment links are ERPNext Payment Requests (reference_doctype, reference_name, grand_total, status) made from the invoice or order.""",
 	"insights": """Frappe Insights (BI): Insights Workbook, Insights Query v3, Insights Chart v3, Insights Dashboard v3, Insights Data Source v3, Insights Team. Answer business questions from the ERPNext data with aggregate and reports; use Insights records to find or explain an existing dashboard.""",
 	"raven": """Raven (team chat): Raven Workspace, Raven Channel (channel_name, type), Raven Channel Member, Raven Message (channel_id, text, owner, creation), Raven Poll, Raven Bot. Messages are private conversations: show only what the user asked for and may read.""",
-	"gameplan": """Gameplan (team discussions): GP Team, GP Project, GP Discussion (title, project, team), GP Comment, GP Task (title, status, assigned_to, due_date, project), GP Page, GP Poll.""",
-	"wiki": """Wiki: Wiki Space, Wiki Page (title, route, content, published), Wiki Page Revision, Wiki Change Request, Wiki Feedback.""",
-	"drive": """Frappe Drive: files and folders with sharing (Drive Team, Drive Team Member, Drive Permission, Drive Settings). Read file contents only through the attachment tools when the user asks.""",
+	"gameplan": """Gameplan (team discussions): GP Team, GP Project (team; archived when archived_at is set), GP Discussion (title, project, team), GP Comment, GP Task (title, status Backlog / Todo / In Progress / Done / Canceled, priority Urgent / High / Medium / Low, assigned_to, due_date, project), GP Page, GP Poll.""",
+	"wiki": """Wiki: Wiki Space holds the pages. Older releases: Wiki Page (title, route, content, published), Wiki Page Revision, Wiki Page Patch. Newer releases: Wiki Document (is_published), Wiki Revision and Wiki Change Request (status Draft, In Review, Changes Requested, Approved, Rejected, Merged, Archived). Check which exist with describe_app before querying.""",
+	"drive": """Frappe Drive: files and folders are core File records with Drive fields (team, status Active / Trashed / Removed, mime_type, file_modified). Sharing is Drive Permission (entity = the File, user or team, read / comment / share / write / upload); teams are Drive Team and Drive Team Member; Drive Favourite and Drive Entity Log record stars and activity. Read file contents only through the attachment tools when the user asks.""",
 	"webshop": """Webshop: Website Item (the shop listing of an ERPNext Item: item_code, published, route), Item Review, Wishlist, Website Offer, Webshop Settings. Orders arrive as ERPNext Quotations / Sales Orders.""",
 	"builder": """Frappe Builder (websites): Builder Page (page_title, route, published), Builder Component, Block Template, Builder Settings.""",
 	"whatsapp": """WhatsApp: WA Account, WA Template (approved message templates), WA Message (incoming and outgoing), WA Log, WA Settings. Sending messages happens only through actions the site offers, after the user confirms.""",
-	"frappe_whatsapp": """WhatsApp (frappe_whatsapp): WhatsApp Message, WhatsApp Templates, WhatsApp Notification, WhatsApp Settings. Send only after the user confirms.""",
+	"frappe_whatsapp": """WhatsApp (frappe_whatsapp): WhatsApp Message (type Incoming / Outgoing, status, reference_doctype / reference_name), WhatsApp Templates (category TRANSACTIONAL, MARKETING, OTP, UTILITY, AUTHENTICATION; approval status from Meta), WhatsApp Notification (sends a template on a DocType event), WhatsApp Account, Bulk WhatsApp Message (status Draft, Scheduled, Queued, In Progress, Completed, Partially Failed). Send only after the user confirms.""",
 	"ecommerce_integrations": """Ecommerce Integrations (Shopify, Amazon, Unicommerce, Zenoti): orders arrive as ERPNext Sales Orders / Invoices; mappings in Ecommerce Item; sync problems in Ecommerce Integration Log (status, method, message). Settings per store: Shopify Account, Amazon SP API Settings, Unicommerce Settings, Zenoti Settings.""",
 	"erpnext_shipping": """ERPNext Shipping: carriers (Parcel Service, Parcel Service Type, LetMeShip, SendCloud) for ERPNext Shipments.""",
-	"posawesome": """POS Awesome: a point-of-sale front end on ERPNext POS Invoice / Sales Invoice (is_pos 1), POS Profile, POS Opening Entry and POS Closing Entry; coupons and offers in POS Coupon and POS Offer.""",
+	"posawesome": """POS Awesome: a point-of-sale front end whose sales are ordinary Sales Invoices (is_pos 1, posa_pos_opening_shift links the shift) on a POS Profile (posa_* settings). Shifts are its own POS Opening Shift (status Draft, Open, Closed, Cancelled) and POS Closing Shift (pos_transactions lists the invoices, with totals by mode of payment). Offers: POS Offer (offer Item Price, Give Product, Grand Total, Loyalty Point); coupons: POS Coupon (coupon_type Promotional, Gift Card); Referral Code; Delivery Charges.""",
+	"print_designer": """Print Designer: designs are core Print Format records with print_designer = 1 (layout kept in hidden print_designer_* fields). Find a document's designed formats with doc_type and print_designer = 1; printing and PDFs use them like any Print Format.""",
+	"uae_compliance": """UAE e-invoicing (Peppol, through an ASP): UAE E-Invoicing Settings per company (enabled, status Active / Revoked, trn, asp_provider, environment Sandbox / Production, sync_mode Live / Batches). Each submitted invoice gets UAE Sales Invoice Additional Fields (invoice_doctype, sales_invoice, is_latest, integration_status Ready For Batch / Submitted / Accepted / Accepted with warnings / Rejected / Resend / Failed, uuid, document_id, last_attempt). Supplier e-invoices arrive as UAE Incoming E-Invoice (status Received, Draft Created, Needs Review, Processed, Error). Every call is in UAE Integration Log (request_type, status_code, reference, error). Never show credentials.""",
+	"oman_compliance": """Oman e-invoicing, Fawtara (Peppol, through an ASP): Oman E-Invoicing Settings per company (enabled, vatin, environment, asp_provider, submission_mode Immediately on Submit / Every 5 Minutes / Manually, go_live_date). Each Sales Invoice, POS Invoice or Payment Entry gets Fawtara Sales Invoice Additional Fields (integration_status Ready / Submitted / Accepted / Accepted with warnings / Rejected / Resend / Failed / Cancelled, attempt_count, next_retry_on, last_error, uuid, qr_code). Fawtara Incoming E-Invoice for supplier invoices; Fawtara Integration Log for every call. Oman VAT Setting per company lists the sales and purchase VAT accounts. Never show credentials.""",
+	"ksa_compliance": """Saudi ZATCA e-invoicing (ksa_compliance): ZATCA Business Settings per company (Phase 1 / Phase 2 settings, the EGS units in ZATCA EGS). Each submitted invoice gets Sales Invoice Additional Fields (integration status with ZATCA, uuid, QR, invoice counter); ZATCA Integration Log keeps every call; ZATCA Precomputed Invoice holds invoices prepared offline. Read the field names with describe_doctype, they change between versions. Never show credentials.""",
+	"ksa_vat": """KSA VAT (ksa_vat): KSA VAT Setting per company with its sales and purchase VAT accounts (KSA VAT Sales Account, KSA VAT Purchase Account rows), used by the KSA VAT report.""",
 }
 
 
@@ -306,6 +312,147 @@ def _workflows(doctypes):
 	return flows
 
 
+# ---------------------------------------------------------------- how the app works, from the app itself
+
+README_MAX = 6000
+MAX_FLOW = 80
+MAX_SETTINGS = 8
+
+
+def _about(app):
+	out = {}
+	for key in ("app_description", "app_publisher"):
+		values = _hook_values(key, app)
+		if values and isinstance(values[0], str):
+			out[key.replace("app_", "")] = values[0][:500]
+	return out
+
+
+def _readme(app):
+	"""The developer's own README (custom apps often explain their process there)."""
+	if app in ("frappe", "erpnext"):
+		return None
+	try:
+		base = frappe.get_app_path(app, "..")
+	except Exception:
+		return None
+	for name in ("README.md", "readme.md", "README.rst", "README.txt", "README"):
+		path = os.path.join(base, name)
+		if os.path.isfile(path):
+			with open(path, encoding="utf-8", errors="replace") as f:
+				text = f.read(README_MAX + 1)
+			return text[:README_MAX] + ("\n[...]" if len(text) > README_MAX else "")
+	return None
+
+
+def _flow(names):
+	"""How the app's DocTypes hang together: Link fields from one to another (made from / belongs to)."""
+	inside, edges = set(names), []
+	for name in names:
+		for df in frappe.get_meta(name).fields:
+			if df.fieldtype == "Link" and df.options in inside and df.options != name:
+				edges.append({"from": name, "field": df.fieldname, "label": df.label, "to": df.options})
+				if len(edges) >= MAX_FLOW:
+					return edges
+	return edges
+
+
+def _workspaces(modules):
+	"""The desk pages users click through, with their shortcuts and cards."""
+	if not modules:
+		return []
+	out = []
+	for ws in frappe.get_all(
+		"Workspace", filters={"module": ["in", list(modules)], "public": 1}, fields=["name"], limit=10
+	):
+		doc = frappe.get_cached_doc("Workspace", ws.name)
+		shortcuts = [
+			{"label": s.label, "type": s.type, "link_to": s.link_to}
+			for s in (doc.get("shortcuts") or [])[:12]
+			if not (s.type == "DocType" and is_blocked(s.link_to))
+		]
+		cards, current = [], None
+		for link in doc.get("links") or []:
+			if link.type == "Card Break":
+				current = {"card": link.label, "items": []}
+				cards.append(current)
+			elif current is not None and len(current["items"]) < 12:
+				if link.link_type == "DocType" and is_blocked(link.link_to):
+					continue
+				current["items"].append(
+					{"label": link.label, "type": link.link_type, "link_to": link.link_to}
+				)
+		out.append({"workspace": ws.name, "shortcuts": shortcuts, "cards": cards[:10]})
+	return out
+
+
+def _settings(singles):
+	"""Switches of the app's settings pages and how they are set here (yes / no and choices only)."""
+	out = []
+	# settings pages first; tool screens (Tool, Panel, Wizard) hold no lasting switches
+	singles = sorted(
+		(n for n in singles if not n.endswith(("Tool", "Panel", "Wizard"))),
+		key=lambda n: ("Settings" not in n, n),
+	)
+	for name in singles[:MAX_SETTINGS]:
+		if not frappe.has_permission(name, "read"):
+			continue
+		meta = frappe.get_meta(name)
+		doc = frappe.get_cached_doc(name)
+		values = {}
+		for df in meta.fields:
+			if df.fieldtype in ("Check", "Select") and not df.hidden and len(values) < 15:
+				values[df.label or df.fieldname] = doc.get(df.fieldname)
+		if values:
+			out.append({"settings": name, "values": values})
+	return out
+
+
+def _automation(app, names):
+	"""What runs by itself: the app's server hooks on DocTypes, its scheduled jobs, and the site's scripts and
+	notifications on its DocTypes."""
+	out, events, jobs = {}, {}, {}
+	hooks = _hook_values("doc_events", app)
+	for hook in [hooks] if isinstance(hooks, dict) else hooks:
+		if isinstance(hook, dict):
+			for key, handlers in hook.items():
+				if not isinstance(handlers, dict):
+					continue
+				# a hook may name several DocTypes at once, or "*" for all of them
+				for doctype in key if isinstance(key, list | tuple) else [key]:
+					events.setdefault(str(doctype), set()).update(handlers)
+	if events:
+		out["doc_events"] = {dt: sorted(ev) for dt, ev in list(events.items())[:40]}
+	scheds = _hook_values("scheduler_events", app)
+	for sched in [scheds] if isinstance(scheds, dict) else scheds:
+		if isinstance(sched, dict):
+			for frequency, items in sched.items():
+				jobs[frequency] = jobs.get(frequency, 0) + (
+					len(items) if isinstance(items, list | dict) else 1
+				)
+	if jobs:
+		out["scheduled_jobs"] = jobs
+	if names:
+		if not is_blocked("Server Script") and frappe.db.exists("DocType", "Server Script"):
+			scripts = frappe.get_all(
+				"Server Script",
+				filters={"disabled": 0, "reference_doctype": ["in", names]},
+				fields=["name", "reference_doctype", "doctype_event"],
+				limit=20,
+			)
+			if scripts:
+				out["server_scripts"] = scripts
+		notes = frappe.get_all(
+			"Notification",
+			filters={"enabled": 1, "document_type": ["in", names]},
+			fields=["name", "document_type", "event"],
+			limit=20,
+		)
+		if notes:
+			out["notifications"] = notes
+	return out
+
+
 def describe_app(*, app=None, module=None):
 	from frappe_mcp.tools import TOOLS, _report_allowed
 
@@ -386,7 +533,13 @@ def describe_app(*, app=None, module=None):
 			"title": _app_title(app),
 			"version": _app_version(app),
 			"guide": app_guide(app),
+			**_about(app),
+			"readme": _readme(app),
 			"modules": [modules[m] for m in sorted(modules)],
+			"flow": _flow([d.name for d in own if not d.issingle]),
+			"workspaces": _workspaces(app_modules),
+			"settings": _settings([d.name for d in own if d.issingle]),
+			"automation": _automation(app, [d.name for d in own]),
 			"truncated": truncated,
 			"reports": reports[:200],
 			"workflows": _workflows([d.name for d in own]),
@@ -395,7 +548,10 @@ def describe_app(*, app=None, module=None):
 				"approx_records are database estimates, enough to see which DocTypes are in use; 'empty' "
 				"DocTypes hold no records here, 'settings' are single settings pages. reports are the ones "
 				"the user may run (run_report; list_reports shows each one's DocType). "
-				"Read a DocType's fields with describe_doctype before querying it."
+				"Read a DocType's fields with describe_doctype before querying it. flow shows which DocType "
+				"links to which (the order documents are made in), workspaces the screens users work from, "
+				"settings the switches as set here, automation what runs by itself; readme is the "
+				"developer's own description of the app. To teach a task, follow with how_to on the DocType."
 			),
 		}
 	)
@@ -410,8 +566,10 @@ APP_MAP_TOOLS = {
 			"Map the apps installed on this site, including custom apps. Without app: every installed app "
 			"with its modules, how many DocTypes the user can read and any tools it adds. With app (e.g. "
 			"'hrms', 'crm', 'lending' or a custom app's name): its DocTypes by module with approximate "
-			"record counts, submittable flag and status values, its reports, active workflows with their "
-			"states, and a guide to how the app works."
+			"record counts, submittable flag and status values, how they link into a document flow, its "
+			"workspaces (the screens users use), settings switches as set here, what runs automatically, "
+			"its reports, active workflows with their states, the developer's README and a guide to how "
+			"the app works."
 		),
 		"inputSchema": schema(
 			{

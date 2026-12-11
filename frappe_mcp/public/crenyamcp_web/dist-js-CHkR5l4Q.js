@@ -1,0 +1,1 @@
+import{o as e}from"./main-DG2BEBba.js";async function t(t){return await e(`deep-link://new-url`,e=>{t(e.payload)})}export{t as onOpenUrl};

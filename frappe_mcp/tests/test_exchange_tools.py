@@ -2,6 +2,7 @@
 company-currency invoice. Skipped when ERPNext is not installed or the company has no Exchange Gain/Loss account."""
 
 import unittest
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -86,6 +87,23 @@ class TestExplainExchangeGainLoss(FrappeTestCase):
 		r = call_tool("explain_exchange_gain_loss", {"voucher_type": "Sales Invoice", "voucher_no": name})
 		self.assertIn("same_currency", [c["cause"] for c in r["causes"]])
 		self.assertEqual(r["realised_gain_loss"], 0)
+
+	def test_payment_explains_only_readable_invoices(self):
+		from frappe_mcp import exchange_tools
+
+		refs = [frappe._dict(reference_doctype="Sales Invoice", reference_name="_mcp-SI-HIDDEN")]
+		with (
+			patch.object(exchange_tools, "check_doctype"),
+			patch.object(exchange_tools.frappe.db, "exists", return_value=True),
+			patch.object(exchange_tools.frappe, "get_all", return_value=refs),
+			patch.object(
+				exchange_tools.frappe,
+				"has_permission",
+				side_effect=lambda doctype, *a, **k: doctype == "Payment Entry",
+			),
+		):
+			with self.assertRaisesRegex(ToolError, "No permission"):
+				exchange_tools.explain_exchange_gain_loss(voucher_type="Payment Entry", voucher_no="_mcp-PE")
 
 	def test_rejects_other_documents(self):
 		with self.assertRaises(ToolError):

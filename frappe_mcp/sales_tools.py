@@ -11,6 +11,7 @@ from frappe.utils import add_days, date_diff, flt, getdate, today
 
 from frappe_mcp.business_tools import (
 	_as_of,
+	lead_source_field,
 	query,
 	readable_fields,
 	receivables_summary,
@@ -195,6 +196,7 @@ def _opportunities(company, owner, as_of, stale_days, limit):
 
 
 def _leads(company, owner, as_of, stale_days, limit):
+	source_field = lead_source_field()
 	filters = [["status", "not in", CLOSED_LEAD]]
 	if company and readable_fields("Lead", ["company"]):
 		filters.append(["company", "=", company])
@@ -208,7 +210,7 @@ def _leads(company, owner, as_of, stale_days, limit):
 			"lead_name",
 			"company_name",
 			"status",
-			"source",
+			*([source_field] if source_field else []),
 			"lead_owner",
 			"email_id",
 			"creation",
@@ -218,6 +220,8 @@ def _leads(company, owner, as_of, stale_days, limit):
 	)
 	sources, unworked = {}, []
 	for row in rows:
+		if source_field and source_field != "source":
+			row["source"] = row.pop(source_field, None)
 		source = row.get("source") or _("(no source)")
 		sources[source] = sources.get(source, 0) + 1
 		if row.get("status") in UNWORKED_LEAD:

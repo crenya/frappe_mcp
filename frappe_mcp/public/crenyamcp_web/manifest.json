@@ -1,6 +1,6 @@
 {
   "node_modules/@anthropic-ai/sdk/internal/node.browser.mjs": {
-    "file": "node.browser-CrJ4npdI.js",
+    "file": "node.browser-8gHwJkfC.js",
     "name": "node.browser",
     "src": "node_modules/@anthropic-ai/sdk/internal/node.browser.mjs",
     "isDynamicEntry": true,
@@ -9,7 +9,7 @@
     ]
   },
   "node_modules/@anthropic-ai/sdk/tools/agent-toolset/node.browser.mjs": {
-    "file": "node.browser-Bqq8IXan.js",
+    "file": "node.browser-DDG8R1xP.js",
     "name": "node.browser",
     "src": "node_modules/@anthropic-ai/sdk/tools/agent-toolset/node.browser.mjs",
     "isDynamicEntry": true,
@@ -18,7 +18,7 @@
     ]
   },
   "node_modules/@tauri-apps/plugin-deep-link/dist-js/index.js": {
-    "file": "dist-js-CHkR5l4Q.js",
+    "file": "dist-js-C97GZnQW.js",
     "name": "dist-js",
     "src": "node_modules/@tauri-apps/plugin-deep-link/dist-js/index.js",
     "isDynamicEntry": true,
@@ -27,7 +27,7 @@
     ]
   },
   "node_modules/canvg/lib/index.es.js": {
-    "file": "index.es-CFhtTLT8.js",
+    "file": "index.es-rFK6Z1rt.js",
     "name": "index.es",
     "src": "node_modules/canvg/lib/index.es.js",
     "isDynamicEntry": true,
@@ -43,7 +43,7 @@
     "isDynamicEntry": true
   },
   "node_modules/html2canvas/dist/html2canvas.js": {
-    "file": "html2canvas-BJdDawX-.js",
+    "file": "html2canvas-CQKOdl2r.js",
     "name": "html2canvas",
     "src": "node_modules/html2canvas/dist/html2canvas.js",
     "isDynamicEntry": true,
@@ -58,7 +58,7 @@
     "isDynamicEntry": true
   },
   "node_modules/jspdf/dist/jspdf.es.min.js": {
-    "file": "jspdf.es.min-C-U_-OSI.js",
+    "file": "jspdf.es.min-PXAJ-wFQ.js",
     "name": "jspdf.es.min",
     "src": "node_modules/jspdf/dist/jspdf.es.min.js",
     "isDynamicEntry": true,
@@ -125,7 +125,7 @@
     "src": "src/assets/fonts/NotoSansMalayalam-malayalam.woff2"
   },
   "src/lib/pdf.ts": {
-    "file": "pdf-DOTxf5X_.js",
+    "file": "pdf-B8Ub9IXe.js",
     "name": "pdf",
     "src": "src/lib/pdf.ts",
     "isDynamicEntry": true,
@@ -138,7 +138,7 @@
     ]
   },
   "src/web/main.tsx": {
-    "file": "main-DG2BEBba.js",
+    "file": "main-DIo_yyMy.js",
     "name": "main",
     "src": "src/web/main.tsx",
     "isEntry": true,

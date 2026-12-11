@@ -75,6 +75,35 @@ class TestAppMap(FrappeTestCase):
 		names = {d["name"] for d in res["modules"][0]["doctypes"]} | set(res["modules"][0].get("empty", []))
 		self.assertIn("ToDo", names)
 
+	def test_app_is_explained_from_its_own_definition(self):
+		res = call_tool("describe_app", {"app": "frappe_mcp"})
+		# the developer's README, the app's description, its settings and what runs by itself
+		self.assertIn("frappe_mcp", (res["readme"] or "").lower())
+		self.assertTrue(res.get("description"))
+		# the connector's own settings stay hidden like every blocked DocType
+		self.assertNotIn("MCP Settings", [x["settings"] for x in res["settings"]])
+		self.assertIn("flow", res)
+		self.assertIn("workspaces", res)
+		self.assertIsInstance(res["automation"], dict)
+
+	def test_flow_links_the_apps_doctypes(self):
+		edges = apps._flow(["ToDo", "User"])
+		self.assertIn({"from": "ToDo", "field": "allocated_to", "label": "Allocated To", "to": "User"}, edges)
+
+	def test_dict_hooks_are_read(self):
+		with patch.object(
+			apps,
+			"_hook_values",
+			side_effect=lambda hook, app: (
+				{("Sales Invoice", "POS Invoice"): {"on_submit": "x"}}
+				if hook == "doc_events"
+				else ({"daily": ["a", "b"]} if hook == "scheduler_events" else [])
+			),
+		):
+			out = apps._automation("someapp", [])
+		self.assertEqual(out["doc_events"], {"Sales Invoice": ["on_submit"], "POS Invoice": ["on_submit"]})
+		self.assertEqual(out["scheduled_jobs"], {"daily": 2})
+
 	def test_unknown_app_names_the_installed_ones(self):
 		with self.assertRaisesRegex(ToolError, "not installed. Installed: frappe"):
 			call_tool("describe_app", {"app": "no_such_app"})

@@ -608,6 +608,7 @@ def _receivable_cases(r):
 				["outstanding_amount", ">", 0],
 				["company", "=", c],
 				["currency", "=", cur],
+				["posting_date", "<=", str(r.as_of)],
 			],
 			group_by="customer",
 			order_by="sum_outstanding_amount desc",
@@ -1374,6 +1375,20 @@ def _statement_case(r, party_type):
 	)
 
 
+def _has_open(doctype, company, as_of):
+	return bool(
+		frappe.db.exists(
+			doctype,
+			{
+				"company": company,
+				"docstatus": 1,
+				"outstanding_amount": [">", 0],
+				"posting_date": ["<=", as_of],
+			},
+		)
+	)
+
+
 def _outstanding_case(r, kind):
 	"""Receivables / payables totals equal the Accounts Receivable / Payable report's."""
 	from frappe_mcp import report_pdf
@@ -1417,13 +1432,19 @@ def _report_file_cases(r):
 	for party_type in ("Customer", "Supplier"):
 		if _top_party(party_type, r.company):
 			cases.append(_statement_case(r, party_type))
-	cases.append(_outstanding_case(r, "receivables"))
-	cases.append(_outstanding_case(r, "payables"))
+	# a company with nothing open has no file to check (the tool says "nothing outstanding")
+	open_sales = _has_open("Sales Invoice", r.company, r.as_of)
+	if open_sales:
+		cases.append(_outstanding_case(r, "receivables"))
+	if _has_open("Purchase Invoice", r.company, r.as_of):
+		cases.append(_outstanding_case(r, "payables"))
 
 	def invoices_ask():
 		spec = report_pdf.resolve(kind="receivables", company=r.company, to_date=str(r.as_of))
 		return report_pdf.build_data(spec)["figures"]["invoices"]
 
+	if not open_sales:
+		return cases
 	cases.append(
 		Case(
 			"receivables.file_vs_summary",
@@ -2129,6 +2150,8 @@ def _gp_ask(company):
 
 def _bs_truth(company, as_of):
 	"""Assets - (liabilities + equity + income - expense) = debits - credits on accounts with a root type."""
+	if not frappe.db.exists("GL Entry", {"company": company}):
+		return None
 	return round(
 		_amount(
 			"""select sum(g.debit) - sum(g.credit) from `tabGL Entry` g join `tabAccount` a on a.name = g.account
@@ -2141,6 +2164,8 @@ def _bs_truth(company, as_of):
 
 
 def _bs_ask(company, as_of):
+	if not frappe.db.exists("GL Entry", {"company": company}):
+		return None
 	return round(
 		flt(_tool("explain_balance_sheet", {"company": company, "as_of": str(as_of)})["difference"]), 2
 	)

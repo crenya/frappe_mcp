@@ -13,7 +13,7 @@ Salary Slip is blocked by default: this tool needs payroll access like the slip 
 
 import frappe
 from frappe import _
-from frappe.utils import cstr, flt, getdate
+from frappe.utils import add_days, add_months, cstr, flt, getdate
 
 from frappe_mcp.guards import ToolError, check_doctype
 from frappe_mcp.payroll_tools import _slip_name
@@ -57,6 +57,22 @@ def _payroll_period(slip):
 	return rows[0] if rows else None
 
 
+STEP = {"Monthly": (1, 0), "Bimonthly": (2, 0), "Fortnightly": (0, 14), "Weekly": (0, 7), "Daily": (0, 1)}
+
+
+def _periods_left(slip, period):
+	"""The pay periods after this slip up to the payroll period's end, by the slip's payroll frequency."""
+	if not period:
+		return []
+	months, days = STEP.get(slip.payroll_frequency or "Monthly", (1, 0))
+	out, start, end_of_year = [], add_days(slip.end_date, 1), getdate(period.end_date)
+	while getdate(start) <= end_of_year and len(out) < 60:
+		nxt = add_months(start, months) if months else add_days(start, days)
+		out.append((getdate(start), min(getdate(add_days(nxt, -1)), end_of_year)))
+		start = nxt
+	return out
+
+
 def _slab_lines(slab, annual):
 	"""The plain slabs (no condition) as HRMS adds them; conditional slabs are listed, not evaluated."""
 	lines, tax, skipped = [], 0.0, []
@@ -76,7 +92,7 @@ def _slab_lines(slab, annual):
 	return lines, tax, skipped
 
 
-def explain_tds(*, salary_slip=None, employee=None, date=None):
+def explain_tds(*, salary_slip=None, employee=None, date=None, extra_exemption=None, extra_income=None):
 	check_doctype("Salary Slip")
 	name = _slip_name(salary_slip, employee, getdate(date) if date else None)
 	if not frappe.has_permission("Salary Slip", "read", name):
@@ -145,15 +161,15 @@ def explain_tds(*, salary_slip=None, employee=None, date=None):
 		)
 	)
 
-	slab_out, year_tax = None, flt(slip.total_income_tax)
+	slab_out, year_tax, slab = None, flt(slip.total_income_tax), None
+	eval_locals = frappe._dict(slip.as_dict())
 	if slab_name:
 		slab = frappe.get_doc("Income Tax Slab", slab_name)
 		lines, plain_tax, skipped = _slab_lines(slab, annual)
 		relief = flt(slab.tax_relief_limit)
 		official = None
 		try:
-			eval_locals = frappe._dict(slip.as_dict())
-			official, other = _slab_function()(annual, slab, None, eval_locals)
+			official, other = _slab_function()(annual, slab, None, frappe._dict(eval_locals))
 		except Exception:
 			frappe.clear_last_message()
 			other = 0.0
@@ -244,6 +260,97 @@ def explain_tds(*, salary_slip=None, employee=None, date=None):
 		steps.append(_("No income tax on this slip."))
 	steps.append(_("Still to deduct after this slip: {0}.").format(_n(future)))
 
+	periods = _periods_left(slip, period)
+	forecast = []
+	if periods:
+		each = round(future / len(periods), 2)
+		for i, (start, end) in enumerate(periods):
+			amount = each if i < len(periods) - 1 else round(future - each * (len(periods) - 1), 2)
+			forecast.append({"from": str(start), "to": str(end), "tds": amount})
+		steps.append(
+			_(
+				"Forecast: {0} more period(s) to {1}, about {2} each if pay and declarations stay as they are; the year's tax {3} = deducted so far {4} + still to deduct {5}."
+			).format(
+				len(periods),
+				period.end_date,
+				_n(each),
+				_n(year_tax),
+				_n(slip.income_tax_deducted_till_date),
+				_n(future),
+			)
+		)
+	elif period and future:
+		steps.append(
+			_("This is the last period of the payroll period: nothing is left to spread {0} over.").format(
+				_n(future)
+			)
+		)
+
+	what_if = None
+	if extra_exemption or extra_income:
+		if not slab:
+			raise ToolError(_("A what-if needs the employee's Income Tax Slab, which is not set"))
+		exemption = flt(extra_exemption)
+		if exemption and not slab.allow_tax_exemption:
+			exemption = 0.0
+			causes.append(
+				{
+					"cause": "exemption_not_allowed",
+					"detail": _(
+						"Income Tax Slab {0} does not allow exemptions (for example the new regime): a declaration "
+						"would not lower the tax."
+					).format(slab.name),
+				}
+			)
+		new_annual = annual - exemption + flt(extra_income)
+		f = _slab_function()
+		try:
+			old_tax = flt(f(annual, slab, None, frappe._dict(eval_locals))[0])
+			new_tax = flt(f(new_annual, slab, None, frappe._dict(eval_locals))[0])
+		except Exception:
+			frappe.clear_last_message()
+			raise ToolError(
+				_("Income Tax Slab {0} could not be applied for the what-if").format(slab.name)
+			) from None
+		delta = round(new_tax - old_tax, 2)
+		new_future = max(0.0, round(future + delta, 2))
+		per = round(new_future / len(periods), 2) if periods else None
+		what_if = {
+			"extra_exemption": exemption,
+			"extra_income": flt(extra_income),
+			"annual_taxable_amount": round(new_annual, 2),
+			"tax_for_year": round(new_tax, 2),
+			"change_in_tax": delta,
+			"still_to_deduct": new_future,
+			"per_period": per,
+		}
+		steps.append(
+			_(
+				"What if{0}{1}: annual taxable {2} -> tax for the year {3} ({4}{5}); still to deduct {6}{7}."
+			).format(
+				_(" {0} more exemption").format(_n(exemption)) if exemption else "",
+				_(" {0} more income").format(_n(extra_income)) if flt(extra_income) else "",
+				_n(new_annual),
+				_n(new_tax),
+				"+" if delta >= 0 else "-",
+				_n(abs(delta)),
+				_n(new_future),
+				_(", about {0} per period over the {1} left").format(_n(per), len(periods))
+				if periods
+				else "",
+			)
+		)
+		if flt(extra_income):
+			causes.append(
+				{
+					"cause": "bonus_full_tax",
+					"detail": _(
+						"If the extra income is paid as Additional Salary on a component set to deduct full tax, the "
+						"whole tax on it is taken in the month it is paid instead of being spread."
+					),
+				}
+			)
+
 	earlier = []
 	if period:
 		earlier = frappe.get_all(
@@ -313,6 +420,8 @@ def explain_tds(*, salary_slip=None, employee=None, date=None):
 			"deducted_before_this_slip": before,
 			"this_slip": this_month,
 			"still_to_deduct": future,
+			"forecast": forecast,
+			"what_if": what_if,
 			"steps": steps,
 			"causes": causes,
 			"check_in_erpnext": {
@@ -342,7 +451,9 @@ TDS_TOOLS = {
 			'tax go up?", "why no tax?"), from the breakup HRMS stores on the slip: the projected year\'s earnings '
 			"and other income, less non-taxable earnings, deductions before tax and exemptions = the annual taxable "
 			"amount; the Income Tax Slab slab by slab with cess and the relief limit; this slip = (tax for the year "
-			"- deducted earlier) / periods left; what is still to deduct. Causes: no tax component, payroll period "
+			"- deducted earlier) / periods left; what is still to deduct; a forecast of the TDS for each remaining "
+			"period; and a what-if with extra_exemption (a new declaration, e.g. 80C) and / or extra_income (a "
+			"bonus): the new annual tax and the new TDS per remaining period. Causes: no tax component, payroll period "
 			"or slab, within the relief limit, marginal relief, conditional slabs, no exemption declared, the "
 			"projection changed, catch-up after months with no tax, one-off earnings. By slip, or employee (default "
 			"the user's own) and a date. Answer with the steps in the user's language, the causes and the "
@@ -355,6 +466,16 @@ TDS_TOOLS = {
 				"date": {
 					"type": "string",
 					"description": "YYYY-MM-DD inside the pay period; default the latest slip",
+				},
+				"extra_exemption": {
+					"type": "number",
+					"minimum": 0,
+					"description": "What-if: more exemption declared for the year (e.g. 150000 under 80C)",
+				},
+				"extra_income": {
+					"type": "number",
+					"minimum": 0,
+					"description": "What-if: more taxable income in the year (e.g. a bonus)",
 				},
 			}
 		),

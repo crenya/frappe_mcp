@@ -165,6 +165,37 @@ class TestExplainTds(FrappeTestCase):
 		self.assertIn("projection_changed", causes)
 		self.assertIn("catch_up", causes)
 
+	def _explain_with(self, **args):
+		with patch("frappe_mcp.guards.has_payroll_access", return_value=True):
+			return call_tool("explain_tds", {"salary_slip": self.slip, **args})
+
+	def test_forecast_spreads_what_is_left(self):
+		r = self._explain()
+		# the period runs 12 months from last month: 10 periods remain after this slip
+		self.assertEqual(len(r["forecast"]), 10)
+		self.assertAlmostEqual(sum(f["tds"] for f in r["forecast"]), r["still_to_deduct"], places=2)
+		self.assertIn("Forecast: 10 more period(s)", " ".join(r["steps"]))
+
+	def test_what_if_bonus(self):
+		r = self._explain_with(extra_income=100000)
+		w = r["what_if"]
+		# 1,000,000 taxable: 0 + 20,000.05 + 30,000.10, + 4% cess = 52,000.16 against 41,600.16
+		self.assertAlmostEqual(w["tax_for_year"], 52000.16, places=2)
+		self.assertAlmostEqual(w["change_in_tax"], 10400.0, places=2)
+		self.assertAlmostEqual(w["still_to_deduct"], round(r["still_to_deduct"] + 10400.0, 2), places=2)
+		self.assertAlmostEqual(w["per_period"], round(w["still_to_deduct"] / 10, 2), places=2)
+		self.assertIn("bonus_full_tax", {c["cause"] for c in r["causes"]})
+
+	def test_what_if_exemption_needs_a_slab_that_allows_it(self):
+		r = self._explain_with(extra_exemption=150000)
+		self.assertEqual(r["what_if"]["change_in_tax"], 0)
+		self.assertIn("exemption_not_allowed", {c["cause"] for c in r["causes"]})
+		frappe.db.set_value("Income Tax Slab", self.slab, "allow_tax_exemption", 1)
+		frappe.clear_document_cache("Income Tax Slab", self.slab)
+		r = self._explain_with(extra_exemption=150000)
+		self.assertLess(r["what_if"]["change_in_tax"], 0)
+		self.assertEqual(r["what_if"]["annual_taxable_amount"], 750000)
+
 	def test_needs_payroll_access(self):
 		with patch("frappe_mcp.guards.has_payroll_access", return_value=False):
 			with self.assertRaises(ToolError):

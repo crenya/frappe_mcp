@@ -69,6 +69,7 @@ from frappe_mcp.stock_tools import STOCK_TOOLS
 from frappe_mcp.summary_tools import SUMMARY_TOOLS
 from frappe_mcp.support_tools import SUPPORT_TOOLS
 from frappe_mcp.utils import jsonable, schema, sql_function
+from frappe_mcp.valuation_tools import VALUATION_TOOLS
 from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
 
 MAX_LISTED = 300
@@ -884,6 +885,7 @@ TOOLS.update(COMPARE_TOOLS)
 TOOLS.update(COMPLIANCE_TOOLS)
 TOOLS.update(BANK_TOOLS)
 TOOLS.update(CASH_FLOW_TOOLS)
+TOOLS.update(VALUATION_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)

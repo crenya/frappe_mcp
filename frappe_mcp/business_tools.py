@@ -145,7 +145,8 @@ def summarize_receivables(invoices, as_of, limit):
 def receivables_summary(*, company=None, customer=None, as_of=None, min_days_overdue=None, limit=None):
 	as_of = _as_of(as_of)
 	limit = clamp_limit(limit)
-	filters = [["docstatus", "=", 1], ["outstanding_amount", ">", 0]]
+	# as of a date: invoices dated after it are not owed yet (as in ERPNext's Accounts Receivable)
+	filters = [["docstatus", "=", 1], ["outstanding_amount", ">", 0], ["posting_date", "<=", as_of]]
 	if company:
 		filters.append(["company", "=", company])
 	if customer:

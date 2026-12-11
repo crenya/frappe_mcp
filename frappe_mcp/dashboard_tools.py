@@ -247,7 +247,12 @@ def _receivables(company, as_of, currency, out, skipped):
 	result = receivables_summary(company=company, as_of=as_of, limit=1)
 	totals = result["totals_by_currency"].get(currency) or {}
 	other = [c for c in result["totals_by_currency"] if c != currency]
-	filters = [["docstatus", "=", 1], ["outstanding_amount", ">", 0], ["company", "=", company]]
+	filters = [
+		["docstatus", "=", 1],
+		["outstanding_amount", ">", 0],
+		["company", "=", company],
+		["posting_date", "<=", as_of],
+	]
 	basis = answer_basis(meta, filters)
 	if other:
 		basis["filters"].append(_("only invoices in {0}").format(currency))

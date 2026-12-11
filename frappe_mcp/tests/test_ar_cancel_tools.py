@@ -5,7 +5,7 @@ import unittest
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, today
+from frappe.utils import add_days, flt, today
 
 from frappe_mcp.guards import ToolError
 from frappe_mcp.tools import call_tool
@@ -229,3 +229,35 @@ class TestExplainCannotCancel(_Seeded):
 	def test_not_submittable(self):
 		with self.assertRaises(ToolError):
 			call_tool("explain_cannot_cancel", {"doctype": "Customer", "name": CUSTOMER})
+
+
+class TestReceivablesAsOf(_Seeded):
+	def test_invoices_dated_later_are_not_owed_yet(self):
+		def owed():
+			r = call_tool("receivables_summary", {"customer": CUSTOMER})
+			return sum(flt(t.get("outstanding")) for t in r["totals_by_currency"].values())
+
+		before = owed()
+		si = frappe.get_doc(
+			{
+				"doctype": "Sales Invoice",
+				"company": self.company,
+				"customer": CUSTOMER,
+				"set_posting_time": 1,
+				"posting_date": add_days(today(), 30),
+				"due_date": add_days(today(), 30),
+				"debit_to": self.debtors,
+				"items": [
+					{
+						"item_code": SERVICE,
+						"qty": 1,
+						"rate": 777,
+						"income_account": self.income,
+						"cost_center": self.cost_center,
+					}
+				],
+			}
+		)
+		si.insert()
+		si.submit()
+		self.assertAlmostEqual(owed(), before, places=2)

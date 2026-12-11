@@ -2092,6 +2092,40 @@ def _leave_ask(company, as_of):
 	return round(flt(result["leave_types"][0]["balance"]), 2)
 
 
+def _gp_invoice(company):
+	"""The latest Update Stock invoice whose items are all stock items, so its cost is in the stock ledger."""
+	rows = frappe.db.sql(
+		"""select si.name from `tabSales Invoice` si
+		where si.company = %(company)s and si.docstatus = 1 and si.is_return = 0 and si.update_stock = 1
+			and not exists (select 1 from `tabSales Invoice Item` i join `tabItem` it on it.name = i.item_code
+				where i.parent = si.name and (it.is_stock_item = 0 or ifnull(i.dn_detail, '') != ''))
+			and not exists (select 1 from `tabPacked Item` p where p.parent = si.name)
+		order by si.posting_date desc, si.creation desc limit 1""",
+		{"company": company},
+	)
+	return rows[0][0] if rows else None
+
+
+def _gp_truth(company):
+	name = _gp_invoice(company)
+	if not name:
+		return None
+	selling = _amount("select base_net_total from `tabSales Invoice` where name = %(n)s", n=name)
+	cost = -_amount(
+		"""select sum(stock_value_difference) from `tabStock Ledger Entry`
+		where voucher_type = 'Sales Invoice' and voucher_no = %(n)s and is_cancelled = 0""",
+		n=name,
+	)
+	return round(selling - cost, 2)
+
+
+def _gp_ask(company):
+	name = _gp_invoice(company)
+	if not name:
+		return None
+	return round(flt(_tool("explain_gross_profit", {"sales_invoice": name})["gross_profit"]), 2)
+
+
 def _why_cases(r):
 	c = r.company
 	return [
@@ -2102,6 +2136,14 @@ def _why_cases(r):
 			"explain_tax",
 			lambda: _tax_ask(c),
 			lambda: _tax_truth(c),
+		),
+		Case(
+			"sales.explain_gross_profit",
+			"sales",
+			"Why does this invoice show this gross profit?",
+			"explain_gross_profit",
+			lambda: _gp_ask(c),
+			lambda: _gp_truth(c),
 		),
 		Case(
 			"hr.explain_leave_balance",

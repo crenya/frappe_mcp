@@ -62,6 +62,7 @@ from frappe_mcp.master_tools import MASTER_TOOLS
 from frappe_mcp.metric_alerts import METRIC_TOOLS
 from frappe_mcp.people_tools import PEOPLE_TOOLS
 from frappe_mcp.playbooks import PLAYBOOK_TOOLS
+from frappe_mcp.profit_tools import PROFIT_TOOLS
 from frappe_mcp.receivable_tools import RECEIVABLE_TOOLS
 from frappe_mcp.report_delivery import DELIVERY_TOOLS
 from frappe_mcp.report_pdf import REPORT_FILE_TOOLS
@@ -896,6 +897,7 @@ TOOLS.update(LEAVE_TOOLS)
 TOOLS.update(TAX_TOOLS)
 TOOLS.update(RECEIVABLE_TOOLS)
 TOOLS.update(CANCEL_TOOLS)
+TOOLS.update(PROFIT_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)

@@ -14,7 +14,7 @@ from frappe import _
 from werkzeug.wrappers import Response
 
 import frappe_mcp
-from frappe_mcp import audit, playbooks
+from frappe_mcp import audit, confirm, playbooks
 from frappe_mcp.guards import ToolError
 from frappe_mcp.oauth import www_authenticate_header
 from frappe_mcp.settings import get_settings
@@ -66,6 +66,9 @@ INSTRUCTIONS = (
 	"with explain_outstanding; stock value not matching Stock in Hand in the accounts with "
 	"explain_stock_vs_gl; a document's total with get_document (its items, discounts, taxes); a balance "
 	"with the General Ledger. "
+	"In apps that can show forms, submit_document, cancel_document and delete_document first ask the "
+	"user to confirm; when the result says the user chose not to, tell them it was not done and do not "
+	"try again unless they ask. "
 	"Call site_info once at the start of a conversation and use its company, currency and financial "
 	"year as defaults instead of asking. When the user asks what is pending or opens a new chat, start "
 	"with my_day. When the user names something without saying what it is, try global_search first. "
@@ -340,7 +343,7 @@ def _dispatch(settings, user, msg_id, method, params, version=None):
 			return _error(msg_id, INVALID_PARAMS, str(e))
 
 	if method == "tools/call":
-		return _tools_call(settings, user, msg_id, params)
+		return _tools_call(settings, user, msg_id, params, stateless)
 
 	return _error(msg_id, METHOD_NOT_FOUND, _("Method not found: {0}").format(method))
 
@@ -357,7 +360,7 @@ def _tool_definition(name, spec):
 	}
 
 
-def _tools_call(settings, user, msg_id, params):
+def _tools_call(settings, user, msg_id, params, stateless=False):
 	name = params.get("name")
 	arguments = params.get("arguments")
 	if arguments is None:
@@ -366,6 +369,28 @@ def _tools_call(settings, user, msg_id, params):
 		return _error(msg_id, INVALID_PARAMS, _("Unknown tool: {0}").format(name))
 	if not isinstance(arguments, dict):
 		return _error(msg_id, INVALID_PARAMS, _("arguments must be an object"))
+
+	if confirm.applies(settings, name, params, stateless):
+		if "requestState" in params or "inputResponses" in params:
+			said = confirm.answer(params, user, name, arguments)
+		else:
+			said = "ask"
+		if said == "ask":
+			asking = confirm.ask(user, name, arguments)
+			if asking is not None:
+				return _result(msg_id, asking)
+		elif said == "no":
+			text = confirm.declined(name, arguments)
+			if settings.log_requests:
+				audit.insert_log(
+					user=user,
+					method="tools/call",
+					tool=name,
+					arguments=audit.json_field(audit.redact(arguments)),
+					status="Error",
+					error=text,
+				)
+			return _result(msg_id, {"content": [{"type": "text", "text": text}], "isError": True})
 
 	started = time.monotonic()
 	row_count = None

@@ -1783,7 +1783,8 @@ def _department_cases(r):
 		"stock_value",
 		"Does the stock value agree with the Bin balances the Stock Balance report is built on?",
 		lambda k: k["value"],
-		bins,
+		# a Bin holds the balance after every posting, also those dated after today; the card is as of today
+		lambda: round(bins() - sle("and posting_date > %(on)s", on=r.as_of), 2),
 	)
 	cases[-1].id = "stock.card.stock_value_vs_bins"
 	case(

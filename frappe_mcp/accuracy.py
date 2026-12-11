@@ -2126,6 +2126,25 @@ def _gp_ask(company):
 	return round(flt(_tool("explain_gross_profit", {"sales_invoice": name})["gross_profit"]), 2)
 
 
+def _bs_truth(company, as_of):
+	"""Assets - (liabilities + equity + income - expense) = debits - credits on accounts with a root type."""
+	return round(
+		_amount(
+			"""select sum(g.debit) - sum(g.credit) from `tabGL Entry` g join `tabAccount` a on a.name = g.account
+			where g.company = %(c)s and g.is_cancelled = 0 and g.posting_date <= %(d)s and ifnull(a.root_type, '') != ''""",
+			c=company,
+			d=as_of,
+		),
+		2,
+	)
+
+
+def _bs_ask(company, as_of):
+	return round(
+		flt(_tool("explain_balance_sheet", {"company": company, "as_of": str(as_of)})["difference"]), 2
+	)
+
+
 def _why_cases(r):
 	c = r.company
 	return [
@@ -2144,6 +2163,14 @@ def _why_cases(r):
 			"explain_gross_profit",
 			lambda: _gp_ask(c),
 			lambda: _gp_truth(c),
+		),
+		Case(
+			"accounts.balance_sheet_difference",
+			"accounts",
+			"Why does the Balance Sheet not balance?",
+			"explain_balance_sheet",
+			lambda: _bs_ask(c, r.as_of),
+			lambda: _bs_truth(c, r.as_of),
 		),
 		Case(
 			"hr.explain_leave_balance",

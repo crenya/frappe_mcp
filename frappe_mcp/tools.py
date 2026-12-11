@@ -18,6 +18,7 @@ from frappe_mcp.agent_tasks import AGENT_TASK_TOOLS
 from frappe_mcp.apps import APP_MAP_TOOLS, app_tools
 from frappe_mcp.attachments import ATTACHMENT_TOOLS
 from frappe_mcp.attendance_tools import ATTENDANCE_TOOLS
+from frappe_mcp.balance_sheet_tools import BALANCE_SHEET_TOOLS
 from frappe_mcp.bank_tools import BANK_TOOLS
 from frappe_mcp.basis import answer_basis
 from frappe_mcp.business_tools import BUSINESS_TOOLS
@@ -77,6 +78,7 @@ from frappe_mcp.stock_tools import STOCK_TOOLS
 from frappe_mcp.summary_tools import SUMMARY_TOOLS
 from frappe_mcp.support_tools import SUPPORT_TOOLS
 from frappe_mcp.tax_tools import TAX_TOOLS
+from frappe_mcp.tds_tools import TDS_TOOLS
 from frappe_mcp.utils import jsonable, schema, sql_function
 from frappe_mcp.valuation_tools import VALUATION_TOOLS
 from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
@@ -904,6 +906,8 @@ TOOLS.update(PROFIT_TOOLS)
 TOOLS.update(PAYROLL_TOOLS)
 TOOLS.update(ATTENDANCE_TOOLS)
 TOOLS.update(GRATUITY_TOOLS)
+TOOLS.update(TDS_TOOLS)
+TOOLS.update(BALANCE_SHEET_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)

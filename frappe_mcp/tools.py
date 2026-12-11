@@ -17,6 +17,7 @@ from frappe_mcp.actions import ACTION_TOOLS
 from frappe_mcp.agent_tasks import AGENT_TASK_TOOLS
 from frappe_mcp.apps import APP_MAP_TOOLS, app_tools
 from frappe_mcp.attachments import ATTACHMENT_TOOLS
+from frappe_mcp.attendance_tools import ATTENDANCE_TOOLS
 from frappe_mcp.bank_tools import BANK_TOOLS
 from frappe_mcp.basis import answer_basis
 from frappe_mcp.business_tools import BUSINESS_TOOLS
@@ -28,6 +29,7 @@ from frappe_mcp.compliance_status import COMPLIANCE_TOOLS
 from frappe_mcp.dashboard_tools import DASHBOARD_TOOLS
 from frappe_mcp.day_tools import DAY_TOOLS
 from frappe_mcp.explain_tools import EXPLAIN_TOOLS
+from frappe_mcp.gratuity_tools import GRATUITY_TOOLS
 from frappe_mcp.guards import (
 	NON_DATA_FIELDTYPES,
 	QUERY_ONLY_FIELDS,
@@ -900,6 +902,8 @@ TOOLS.update(RECEIVABLE_TOOLS)
 TOOLS.update(CANCEL_TOOLS)
 TOOLS.update(PROFIT_TOOLS)
 TOOLS.update(PAYROLL_TOOLS)
+TOOLS.update(ATTENDANCE_TOOLS)
+TOOLS.update(GRATUITY_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)

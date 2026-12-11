@@ -638,6 +638,16 @@ def _receivable_cases(r):
 			lambda: _outstanding_truth(c),
 		)
 	)
+	cases.append(
+		Case(
+			"receivables.ar_vs_gl",
+			"receivables",
+			"Why does Accounts Receivable not match Debtors in the General Ledger?",
+			"explain_ar_vs_gl",
+			lambda: _ar_gl_ask(c, r.as_of),
+			lambda: _ar_gl_truth(c, r.as_of),
+		)
+	)
 	return cases
 
 
@@ -839,6 +849,36 @@ def _outstanding_ask(company):
 	if not name:
 		return None
 	return _tool("explain_outstanding", {"voucher_type": "Sales Invoice", "voucher_no": name})["outstanding"]
+
+
+def _ar_gl_truth(company, as_of):
+	"""Per receivable account: GL balance minus the payment ledger, straight from the tables."""
+	accounts = frappe.get_all(
+		"Account", filters={"company": company, "account_type": "Receivable", "is_group": 0}, pluck="name"
+	)
+	out = {}
+	for account in accounts:
+		books = _amount(
+			"""select sum(debit) - sum(credit) from `tabGL Entry`
+			where company = %(c)s and account = %(a)s and is_cancelled = 0 and posting_date <= %(d)s""",
+			c=company,
+			a=account,
+			d=as_of,
+		)
+		ledger = _amount(
+			"""select sum(amount) from `tabPayment Ledger Entry`
+			where company = %(c)s and account = %(a)s and delinked = 0 and posting_date <= %(d)s""",
+			c=company,
+			a=account,
+			d=as_of,
+		)
+		out[account] = round(books - ledger, 2)
+	return out
+
+
+def _ar_gl_ask(company, as_of):
+	result = _tool("explain_ar_vs_gl", {"company": company, "as_of": str(as_of), "days": 30})
+	return {a["account"]: a["difference"] for a in result["accounts"]}
 
 
 def _stock_gl_truth(company, as_of):

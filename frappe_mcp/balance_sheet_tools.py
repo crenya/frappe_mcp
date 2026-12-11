@@ -25,6 +25,8 @@ from frappe_mcp.write_tools import READ_ANNOTATIONS
 TOLERANCE = 0.5
 MAX_SHOWN = 10
 MAX_GROUPS = 5000
+# most recent unbalanced days searched for the vouchers behind them
+MAX_BAD_DAYS = 366
 
 
 def _url(path, **query):
@@ -139,19 +141,37 @@ def explain_balance_sheet(*, company=None, as_of=None):
 		)
 
 	if abs(ledger_gap) > TOLERANCE:
-		vouchers = frappe.get_list(
+		# A voucher's ledger rows share one posting date, so find the days that do not balance first (a few
+		# thousand groups even on a large ledger), then look for the vouchers on those days only.
+		days = frappe.get_list(
 			"GL Entry",
 			filters=base,
 			fields=[
-				"voucher_type",
-				"voucher_no",
-				sql_function("min", "posting_date", "posting_date"),
+				"posting_date",
 				sql_function("sum", "debit", "debit"),
 				sql_function("sum", "credit", "credit"),
 			],
-			group_by="voucher_type, voucher_no",
-			limit_page_length=MAX_GROUPS * 4,
+			group_by="posting_date",
+			limit_page_length=0,
 		)
+		bad_days = sorted(
+			(d.posting_date for d in days if abs(flt(d.debit) - flt(d.credit)) > 0.005), reverse=True
+		)[:MAX_BAD_DAYS]
+		vouchers = []
+		for i in range(0, len(bad_days), 50):
+			vouchers += frappe.get_list(
+				"GL Entry",
+				filters=[*base, ["posting_date", "in", bad_days[i : i + 50]]],
+				fields=[
+					"voucher_type",
+					"voucher_no",
+					sql_function("min", "posting_date", "posting_date"),
+					sql_function("sum", "debit", "debit"),
+					sql_function("sum", "credit", "credit"),
+				],
+				group_by="voucher_type, voucher_no",
+				limit_page_length=0,
+			)
 		off = [v for v in vouchers if abs(flt(v.debit) - flt(v.credit)) > 0.005]
 		off.sort(key=lambda v: -abs(flt(v.debit) - flt(v.credit)))
 		causes.append(

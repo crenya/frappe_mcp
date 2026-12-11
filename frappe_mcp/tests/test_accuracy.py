@@ -155,6 +155,7 @@ class TestAccuracyCheck(FrappeTestCase):
 				"report files",
 				"cash_flow",
 				"department",
+				"hr",
 			},
 		)
 

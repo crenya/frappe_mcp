@@ -1977,6 +1977,103 @@ def _default_company():
 	return company
 
 
+def _taxed_invoice(company):
+	rows = frappe.db.sql(
+		"""select p.name from `tabSales Invoice` p
+		where p.company = %(company)s and p.docstatus = 1
+			and exists (select 1 from `tabSales Taxes and Charges` t where t.parent = p.name)
+		order by p.posting_date desc, p.creation desc limit 1""",
+		{"company": company},
+	)
+	return rows[0][0] if rows else None
+
+
+def _tax_truth(company):
+	name = _taxed_invoice(company)
+	if not name:
+		return None
+	rows = frappe.db.sql(
+		"""select idx, tax_amount_after_discount_amount from `tabSales Taxes and Charges`
+		where parenttype = 'Sales Invoice' and parent = %(name)s""",
+		{"name": name},
+	)
+	return {str(idx): round(flt(amount), 2) for idx, amount in rows}
+
+
+def _tax_ask(company):
+	name = _taxed_invoice(company)
+	if not name:
+		return None
+	result = _tool("explain_tax", {"voucher_type": "Sales Invoice", "voucher_no": name})
+	return {str(t["row"]): round(flt(t["tax_amount_after_discount"]), 2) for t in result["tax_rows"]}
+
+
+def _leave_case_key(company, as_of):
+	"""An employee and leave type with an allocation covering the date, from the ledger table."""
+	if not frappe.db.exists("DocType", "Leave Ledger Entry"):
+		return None
+	rows = frappe.db.sql(
+		"""select employee, leave_type, from_date, `to_date` from `tabLeave Allocation`
+		where company = %(company)s and docstatus = 1 and from_date <= %(d)s and `to_date` >= %(d)s
+		order by modified desc limit 1""",
+		{"company": company, "d": as_of},
+		as_dict=True,
+	)
+	return rows[0] if rows else None
+
+
+def _leave_truth(company, as_of):
+	key = _leave_case_key(company, as_of)
+	if not key:
+		return None
+	return round(
+		flt(
+			_value(
+				"""select sum(leaves) from `tabLeave Ledger Entry`
+				where employee = %(e)s and leave_type = %(t)s and docstatus = 1
+					and from_date between %(f)s and %(to)s""",
+				e=key.employee,
+				t=key.leave_type,
+				f=key.from_date,
+				to=key.to_date,
+			)
+		),
+		2,
+	)
+
+
+def _leave_ask(company, as_of):
+	key = _leave_case_key(company, as_of)
+	if not key:
+		return None
+	result = _tool(
+		"explain_leave_balance", {"employee": key.employee, "leave_type": key.leave_type, "date": str(as_of)}
+	)
+	return round(flt(result["leave_types"][0]["balance"]), 2)
+
+
+def _why_cases(r):
+	c = r.company
+	return [
+		Case(
+			"sales.explain_tax",
+			"sales",
+			"Why is the tax on this invoice this amount?",
+			"explain_tax",
+			lambda: _tax_ask(c),
+			lambda: _tax_truth(c),
+		),
+		Case(
+			"hr.explain_leave_balance",
+			"hr",
+			"Why is this employee's leave balance this number?",
+			"explain_leave_balance",
+			lambda: _leave_ask(c, r.as_of),
+			lambda: _leave_truth(c, r.as_of),
+		),
+	]
+
+
 def build_cases(company, as_of):
 	r = _Run(company, as_of)
 	return [
@@ -1992,6 +2089,7 @@ def build_cases(company, as_of):
 		*_cash_flow_cases(r),
 		*_department_cases(r),
 		*_report_file_cases(r),
+		*_why_cases(r),
 	]
 
 

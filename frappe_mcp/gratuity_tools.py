@@ -168,6 +168,9 @@ def explain_gratuity(*, gratuity=None, employee=None, gratuity_rule=None, reliev
 	slip_name = frappe.db.get_value(
 		"Salary Slip", {"employee": employee, "docstatus": 1}, "name", order_by="start_date desc"
 	)
+	# the earnings come from this slip: the user must be allowed to read it, as in the desk
+	if slip_name and not frappe.has_permission("Salary Slip", "read", slip_name):
+		raise ToolError(_("No permission to read the Salary Slip the gratuity is based on"))
 	base, used = 0.0, []
 	if not components:
 		causes.append(

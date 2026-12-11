@@ -88,7 +88,7 @@ class TestMasterTools(FrappeTestCase):
 					{"code": "_MCP-TEST-WIDGET"},
 					{"code": "SUP-77"},
 					{"barcode": "8900000000017"},
-					{"description": "Quarterly zzqx calibration service"},
+					{"description": "Quarterly zzqx calibration visit"},
 				],
 			},
 		)

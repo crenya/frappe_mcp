@@ -203,7 +203,7 @@ def _no_allocation(employee, leave_type, date):
 		"Leave Allocation",
 		filters={"employee": employee, "leave_type": leave_type, "docstatus": 1},
 		fields=["name", "from_date", "to_date", "total_leaves_allocated"],
-		order_by="`to_date` desc",
+		order_by="from_date desc",
 		limit_page_length=1,
 	)
 	causes.append(

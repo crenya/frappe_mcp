@@ -186,7 +186,8 @@ class TestExplainTax(FrappeTestCase):
 			],
 		)
 		r = self._explain(si)
-		self.assertEqual(r["tax_rows"][1]["tax_amount"], 5)
+		# 5% of what row 1 came to (10% here, or an item-specific rate when ERPNext applies one)
+		self.assertAlmostEqual(r["tax_rows"][1]["tax_amount"], round(r["tax_rows"][0]["tax_amount"] * 0.05, 2), places=2)
 		self.assertIn("the tax of row 1", r["tax_rows"][1]["how"])
 
 	def test_no_taxes(self):

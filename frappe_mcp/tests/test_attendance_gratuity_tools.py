@@ -220,6 +220,16 @@ class TestExplainGratuity(_HR):
 		self.assertEqual(r["years"], 1)
 		self.assertAlmostEqual(r["amount"], 500, places=2)
 
+	def test_needs_permission_on_the_salary_slip(self):
+		real = frappe.has_permission
+
+		def no_slips(doctype, *args, **kwargs):
+			return False if doctype == "Salary Slip" and args[:1] == ("read",) and len(args) > 1 else real(doctype, *args, **kwargs)
+
+		with patch("frappe_mcp.gratuity_tools.frappe.has_permission", side_effect=no_slips):
+			with self.assertRaisesRegex(ToolError, "Salary Slip"):
+				self._explain()
+
 	def test_needs_payroll_access(self):
 		with patch("frappe_mcp.guards.has_payroll_access", return_value=False):
 			with self.assertRaises(ToolError):

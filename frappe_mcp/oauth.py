@@ -199,7 +199,7 @@ def one_line_redirect_uris(client_id):
 	redirect URI per line, but Frappe checks a redirect against the list split on spaces, so a client
 	with more than one URI fails with "Mismatching redirect URI". Store them space-separated."""
 	uris = frappe.db.get_value("OAuth Client", client_id, "redirect_uris")
-	if not uris or "\n" not in uris and "\r" not in uris and "\t" not in uris:
+	if not uris or ("\n" not in uris and "\r" not in uris and "\t" not in uris):
 		return
 	frappe.db.set_value("OAuth Client", client_id, "redirect_uris", get_url_delimiter().join(uris.split()))
 

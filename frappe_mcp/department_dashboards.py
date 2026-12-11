@@ -12,6 +12,7 @@ from frappe import _
 from frappe.utils import add_days, flt, fmt_money, get_first_day, getdate
 
 from frappe_mcp.basis import answer_basis
+from frappe_mcp.business_tools import lead_source_field
 from frappe_mcp.dashboard_tools import (
 	_card,
 	_grouped,
@@ -920,15 +921,16 @@ def _crm_won_chart(ctx):
 
 
 def _crm_leads_source_chart(ctx):
-	meta = _need("Lead", ["source", "company"])
+	field = lead_source_field() or "source"
+	meta = _need("Lead", [field, "company"])
 	since = add_days(ctx.as_of, -89)
 	filters = [*_company_filter(meta, ctx.company), _stamp("creation", since, ctx.as_of)]
 	rows = _grouped(
 		"Lead",
 		meta,
 		filters,
-		["source", sql_function("count", "name", "total")],
-		"source",
+		[f"{field} as source", sql_function("count", "name", "total")],
+		field,
 		order_by="total desc",
 		limit=8,
 	)

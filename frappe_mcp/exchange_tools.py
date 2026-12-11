@@ -40,7 +40,8 @@ def _gain_journals(reference_type, reference_name):
 	names = [r.parent for r in rows]
 	if not names:
 		return []
-	journals = frappe.get_all(
+	# only journals the user may read
+	journals = frappe.get_list(
 		"Journal Entry",
 		filters={"name": ["in", names], "voucher_type": "Exchange Gain Or Loss", "docstatus": 1},
 		fields=["name", "posting_date"],
@@ -49,7 +50,7 @@ def _gain_journals(reference_type, reference_name):
 
 
 def _gl_on(company, voucher_no, accounts):
-	rows = frappe.get_all(
+	rows = frappe.get_list(
 		"GL Entry",
 		filters={
 			"voucher_no": voucher_no,
@@ -112,7 +113,7 @@ def _for_invoice(voucher_type, voucher_no):
 			}
 		)
 	sign = 1 if voucher_type == "Sales Invoice" else -1
-	ples = frappe.get_all(
+	ples = frappe.get_list(
 		"Payment Ledger Entry",
 		filters={
 			"against_voucher_type": voucher_type,
@@ -134,7 +135,7 @@ def _for_invoice(voucher_type, voucher_no):
 			"date": str(p.posting_date),
 			"foreign": foreign,
 		}
-		if p.voucher_type == "Payment Entry":
+		if p.voucher_type == "Payment Entry" and frappe.has_permission("Payment Entry", "read", p.voucher_no):
 			ref = frappe.db.get_value(
 				"Payment Entry Reference",
 				{"parent": p.voucher_no, "reference_doctype": voucher_type, "reference_name": voucher_no},
@@ -228,17 +229,31 @@ def _for_invoice(voucher_type, voucher_no):
 					),
 				}
 			)
-	revaluations = frappe.get_all(
-		"Exchange Rate Revaluation Account",
-		filters={
-			"party": frappe.db.get_value(
-				voucher_type, voucher_no, "customer" if voucher_type == "Sales Invoice" else "supplier"
-			),
-			"docstatus": 1,
-		},
-		fields=["parent", "new_exchange_rate", "gain_loss"],
-		limit=5,
-	)
+	revaluations = []
+	if frappe.has_permission("Exchange Rate Revaluation", "read"):
+		revaluations = frappe.get_list(
+			"Exchange Rate Revaluation",
+			filters=[
+				["company", "=", inv.company],
+				["docstatus", "=", 1],
+				[
+					"Exchange Rate Revaluation Account",
+					"party",
+					"=",
+					frappe.db.get_value(
+						voucher_type,
+						voucher_no,
+						"customer" if voucher_type == "Sales Invoice" else "supplier",
+					),
+				],
+			],
+			fields=[
+				"name as parent",
+				"`tabExchange Rate Revaluation Account`.new_exchange_rate as new_exchange_rate",
+				"`tabExchange Rate Revaluation Account`.gain_loss as gain_loss",
+			],
+			limit_page_length=5,
+		)
 	if revaluations:
 		causes.append(
 			{
@@ -404,7 +419,15 @@ def explain_exchange_gain_loss(
 				)
 			if not refs:
 				raise ToolError(_("Payment Entry {0} settles no invoice").format(voucher_no))
-			parts = [_for_invoice(r.reference_doctype, r.reference_name) for r in refs[:5]]
+			# explain only the invoices the user may read, as the desk would show them
+			readable = [
+				r for r in refs if frappe.has_permission(r.reference_doctype, "read", r.reference_name)
+			]
+			if not readable:
+				raise ToolError(
+					_("No permission to read the invoices Payment Entry {0} settles").format(voucher_no)
+				)
+			parts = [_for_invoice(r.reference_doctype, r.reference_name) for r in readable[:5]]
 			result = {
 				"payment_entry": voucher_no,
 				"invoices": parts,

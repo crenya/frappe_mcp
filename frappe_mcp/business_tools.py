@@ -69,6 +69,12 @@ def section(fn, *args, **kwargs):
 		return {"error": str(e) or _("Not permitted")}
 
 
+def lead_source_field():
+	"""Lead's source field: `source` up to ERPNext v15, `utm_source` from v16."""
+	meta = frappe.get_meta("Lead")
+	return next((f for f in ("source", "utm_source") if meta.has_field(f)), None)
+
+
 def query(doctype, filters, wanted, order_by=None, limit=None):
 	"""Permission-checked list query on the readable subset of `wanted`."""
 	meta = check_doctype(doctype)

@@ -30,7 +30,8 @@ INVOICES = {
 	"Purchase Invoice": {"party_type": "Supplier", "party": "supplier", "account": "credit_to"},
 }
 MAX_ROWS = 200
-MAX_GROUPS = 2000
+# most recent days whose totals differ that are compared voucher by voucher
+MAX_BAD_DAYS = 366
 MAX_SHOWN = 10
 # below this an outstanding is a rounding leftover, not a missing payment
 RESIDUE = 1.0
@@ -84,7 +85,7 @@ def _unallocated(party_type, party, account, company):
 			sql_function("min", "posting_date", "since"),
 		],
 		group_by="against_voucher_type, against_voucher_no",
-		limit_page_length=MAX_GROUPS,
+		limit_page_length=0,  # one party's rows; a cap could hide its unlinked payments
 	)
 	credits = [r for r in rows if flt(r.balance) < -0.005]
 	credits.sort(key=lambda r: flt(r.balance))
@@ -368,40 +369,61 @@ def _gl_balance(company, account, as_of):
 
 
 def _voucher_differences(company, account, warehouses, start, end):
-	"""Vouchers in [start, end] whose stock value and accounting on the stock account differ, biggest first."""
-	stock = (
-		frappe.get_list(
-			"Stock Ledger Entry",
-			filters={
-				"company": company,
-				"is_cancelled": 0,
-				"warehouse": ["in", warehouses],
-				"posting_date": ["between", [start, end]],
-			},
-			fields=["voucher_type", "voucher_no", sql_function("sum", "stock_value_difference", "value")],
-			group_by="voucher_type, voucher_no",
-			limit_page_length=MAX_GROUPS * 5,
+	"""Vouchers in [start, end] whose stock value and accounting on the stock account differ, biggest first.
+
+	A voucher's stock and GL rows share one posting date, so the days whose totals differ are found first and
+	only those days are compared voucher by voucher: on a large ledger nothing is cut off."""
+	stock_filters = {"company": company, "is_cancelled": 0, "warehouse": ["in", warehouses]}
+	gl_filters = {"company": company, "is_cancelled": 0, "account": account}
+
+	def by_day(doctype, filters, fields):
+		return frappe.get_list(
+			doctype,
+			filters={**filters, "posting_date": ["between", [start, end]]},
+			fields=["posting_date", *fields],
+			group_by="posting_date",
+			limit_page_length=0,
 		)
-		if warehouses
-		else []
-	)
-	gl = frappe.get_list(
+
+	days = {}
+	if warehouses:
+		for r in by_day(
+			"Stock Ledger Entry", stock_filters, [sql_function("sum", "stock_value_difference", "value")]
+		):
+			days[r.posting_date] = days.get(r.posting_date, 0.0) - flt(r.value)
+	for r in by_day(
 		"GL Entry",
-		filters={
-			"company": company,
-			"is_cancelled": 0,
-			"account": account,
-			"posting_date": ["between", [start, end]],
-		},
-		fields=[
-			"voucher_type",
-			"voucher_no",
-			sql_function("sum", "debit", "debit"),
-			sql_function("sum", "credit", "credit"),
-		],
-		group_by="voucher_type, voucher_no",
-		limit_page_length=MAX_GROUPS * 5,
-	)
+		gl_filters,
+		[sql_function("sum", "debit", "debit"), sql_function("sum", "credit", "credit")],
+	):
+		days[r.posting_date] = days.get(r.posting_date, 0.0) + flt(r.debit) - flt(r.credit)
+	bad = sorted((d for d, gap in days.items() if abs(gap) > TOLERANCE), reverse=True)
+	truncated = len(bad) > MAX_BAD_DAYS
+	bad = bad[:MAX_BAD_DAYS]
+
+	stock, gl = [], []
+	for i in range(0, len(bad), 50):
+		chunk = {"posting_date": ["in", bad[i : i + 50]]}
+		if warehouses:
+			stock += frappe.get_list(
+				"Stock Ledger Entry",
+				filters={**stock_filters, **chunk},
+				fields=["voucher_type", "voucher_no", sql_function("sum", "stock_value_difference", "value")],
+				group_by="voucher_type, voucher_no",
+				limit_page_length=0,
+			)
+		gl += frappe.get_list(
+			"GL Entry",
+			filters={**gl_filters, **chunk},
+			fields=[
+				"voucher_type",
+				"voucher_no",
+				sql_function("sum", "debit", "debit"),
+				sql_function("sum", "credit", "credit"),
+			],
+			group_by="voucher_type, voucher_no",
+			limit_page_length=0,
+		)
 	by = {}
 	for r in stock:
 		by.setdefault((r.voucher_type, r.voucher_no), [0.0, 0.0, False, False])
@@ -434,7 +456,7 @@ def _voucher_differences(company, account, warehouses, start, end):
 			}
 		)
 	out.sort(key=lambda r: -abs(r["difference"]))
-	return out, len(stock) >= MAX_GROUPS * 5 or len(gl) >= MAX_GROUPS * 5
+	return out, truncated
 
 
 def _open_reposts(company):

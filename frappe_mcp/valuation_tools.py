@@ -133,6 +133,8 @@ def _queue(sle):
 		queue = json.loads(sle.stock_queue or "[]")
 	except (TypeError, ValueError):
 		return []
+	if not isinstance(queue, list):
+		return []  # stored as "null" on some rows
 	return [[flt(q[0]), flt(q[1])] for q in queue if isinstance(q, list | tuple) and len(q) >= 2]
 
 

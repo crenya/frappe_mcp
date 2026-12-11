@@ -25,7 +25,8 @@ PARTY_TYPES = {
 	"Customer": {"account_type": "Receivable", "report": "Accounts Receivable"},
 	"Supplier": {"account_type": "Payable", "report": "Accounts Payable"},
 }
-MAX_GROUPS = 5000
+# most recent days whose totals differ that are compared voucher by voucher
+MAX_BAD_DAYS = 366
 MAX_SHOWN = 10
 TOLERANCE = 0.5
 
@@ -50,21 +51,23 @@ def _gl(company, account, as_of, party_type, party, sign, extra=None, group_by=N
 		filters += [["party_type", "=", party_type], ["party", "=", party]]
 	filters += extra or []
 	fields = [sql_function("sum", "debit", "debit"), sql_function("sum", "credit", "credit")]
-	if group_by:
+	if group_by == "day":
+		fields = ["posting_date", *fields]
+	elif group_by:
 		fields = ["voucher_type", "voucher_no", sql_function("min", "posting_date", "posting_date"), *fields]
 	rows = frappe.get_list(
 		"GL Entry",
 		filters=filters,
 		fields=fields,
-		group_by="voucher_type, voucher_no" if group_by else None,
-		limit_page_length=MAX_GROUPS if group_by else 1,
+		group_by=("posting_date" if group_by == "day" else "voucher_type, voucher_no") if group_by else None,
+		limit_page_length=0 if group_by else 1,
 	)
 	for r in rows:
 		r.amount = round(sign * (flt(r.debit) - flt(r.credit)), 2) + 0.0  # no -0.0
 	return rows if group_by else (rows[0].amount if rows else 0.0)
 
 
-def _ple(company, account, as_of, party_type, party, group_by=False, start=None):
+def _ple(company, account, as_of, party_type, party, group_by=False, start=None, extra=None):
 	filters = [
 		["company", "=", company],
 		["account", "=", account],
@@ -75,16 +78,21 @@ def _ple(company, account, as_of, party_type, party, group_by=False, start=None)
 		filters.append(["posting_date", ">=", start])
 	if party:
 		filters += [["party_type", "=", party_type], ["party", "=", party]]
+	filters += extra or []
 	fields = [sql_function("sum", "amount", "amount")]
-	if group_by:
+	if group_by == "day":
+		fields = ["posting_date", *fields]
+	elif group_by:
 		fields = ["voucher_type", "voucher_no", *fields]
 	rows = frappe.get_list(
 		"Payment Ledger Entry",
 		filters=filters,
 		fields=fields,
-		group_by="voucher_type, voucher_no" if group_by else None,
-		limit_page_length=MAX_GROUPS if group_by else 1,
+		group_by=("posting_date" if group_by == "day" else "voucher_type, voucher_no") if group_by else None,
+		limit_page_length=0 if group_by else 1,
 	)
+	if group_by == "day":
+		return {r.posting_date: round(flt(r.amount), 2) for r in rows}
 	if group_by:
 		return {(r.voucher_type, r.voucher_no): round(flt(r.amount), 2) for r in rows}
 	return round(flt(rows[0].amount), 2) if rows else 0.0
@@ -183,18 +191,49 @@ def explain_ar_vs_gl(*, company=None, party_type="Customer", party=None, as_of=N
 					}
 				)
 
-		gl_rows = _gl(
-			company,
-			account,
-			as_of,
-			party_type,
-			party,
-			sign,
-			extra=[] if party else [["party", "is", "set"]],
-			group_by=True,
-			start=start,
-		)
-		ple_rows = _ple(company, account, as_of, party_type, party, group_by=True, start=start)
+		# Vouchers keep one posting date: compare day totals first, then only the days that differ voucher by
+		# voucher, so a busy ledger is compared in full.
+		with_party = [] if party else [["party", "is", "set"]]
+		gl_days = {
+			r.posting_date: r.amount
+			for r in _gl(
+				company,
+				account,
+				as_of,
+				party_type,
+				party,
+				sign,
+				extra=with_party,
+				group_by="day",
+				start=start,
+			)
+		}
+		ple_days = _ple(company, account, as_of, party_type, party, group_by="day", start=start)
+		bad = sorted(
+			(
+				d
+				for d in set(gl_days) | set(ple_days)
+				if abs(gl_days.get(d, 0.0) - ple_days.get(d, 0.0)) > 0.005
+			),
+			reverse=True,
+		)[:MAX_BAD_DAYS]
+		gl_rows, ple_rows = [], {}
+		for i in range(0, len(bad), 50):
+			on_days = [["posting_date", "in", bad[i : i + 50]]]
+			gl_rows += _gl(
+				company,
+				account,
+				as_of,
+				party_type,
+				party,
+				sign,
+				extra=with_party + on_days,
+				group_by=True,
+				start=start,
+			)
+			ple_rows.update(
+				_ple(company, account, as_of, party_type, party, group_by=True, start=start, extra=on_days)
+			)
 		differ = []
 		for r in gl_rows:
 			key = (r.voucher_type, r.voucher_no)

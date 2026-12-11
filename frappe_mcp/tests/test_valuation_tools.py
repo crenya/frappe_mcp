@@ -220,3 +220,12 @@ class TestPurchaseReceiptRate(FrappeTestCase):
 		self.assertAlmostEqual(line["source"]["valuation_charges_per_unit"], 24.0, places=2)
 		self.assertEqual(line["source"]["valuation_charges"][0]["description"], "Freight")
 		self.assertIn("Freight", " ".join(line["steps"]))
+
+
+class TestStockQueue(FrappeTestCase):
+	def test_null_or_bad_queue_is_empty(self):
+		from frappe_mcp.valuation_tools import _queue
+
+		self.assertEqual(_queue(frappe._dict(stock_queue="null")), [])
+		self.assertEqual(_queue(frappe._dict(stock_queue="{}")), [])
+		self.assertEqual(_queue(frappe._dict(stock_queue="[[2, 100]]")), [[2.0, 100.0]])

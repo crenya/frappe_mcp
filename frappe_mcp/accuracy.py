@@ -150,15 +150,16 @@ def _month_totals(company, start, end):
 	return {k: flt(v) for k, v in rows}
 
 
-def _outstanding_rows(doctype, company, currency=None):
+def _outstanding_rows(doctype, company, currency=None, as_of=None):
 	"""(party, party_name, currency, outstanding, days past due on as_of is added by the caller)."""
 	party = "customer" if doctype == "Sales Invoice" else "supplier"
 	return frappe.db.sql(
 		f"""select {party}, outstanding_amount, currency, coalesce(due_date, posting_date)
 		from `tab{doctype}`
 		where docstatus = 1 and outstanding_amount > 0 and company = %(company)s
-		and (%(currency)s is null or currency = %(currency)s)""",
-		{"company": company, "currency": currency},
+		and (%(currency)s is null or currency = %(currency)s)
+		and (%(as_of)s is null or posting_date <= %(as_of)s)""",
+		{"company": company, "currency": currency, "as_of": as_of},
 	)
 
 
@@ -166,7 +167,7 @@ def _receivable_figures(company, currency, as_of):
 	"""{outstanding, overdue, per ageing bucket, by_customer} by plain arithmetic over the invoices."""
 	out = {"outstanding": 0.0, "overdue": 0.0, **dict.fromkeys(AGEING, 0.0)}
 	by_customer = {}
-	for customer, amount, _cur, due in _outstanding_rows("Sales Invoice", company, currency):
+	for customer, amount, _cur, due in _outstanding_rows("Sales Invoice", company, currency, as_of):
 		amount = flt(amount)
 		days = (as_of - getdate(due)).days
 		bucket = (

@@ -53,7 +53,9 @@ STOPWORDS = {
 
 _HEADER = re.compile(r"^(\s*)- \*\*(.+?)\*\*\s*$")
 _ENTRY = re.compile(r"^(\s*)- \[(.+?)\]\(<?(https://docs\.frappe\.io/[^)\s>]+)>?\)(?::\s*(.*))?\s*$")
-_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_DOC_LINK = re.compile(r"\]\((/[a-z][^)\s]*)\)")
+MAX_RELATED = 20
 
 
 class DocsUnavailable(Exception):
@@ -247,7 +249,10 @@ def read_page(url, max_chars=MAX_PAGE_CHARS):
 			raise ToolError(_("There is no page at {0}").format(url))
 		frappe.cache.set_value(key, text, expires_in_sec=PAGE_CACHE_SECONDS)
 	meta, body = _front_matter(text)
-	body = re.sub(r"\n{3,}", "\n\n", _IMAGE.sub("", body))
+	# a screenshot is kept as what it shows, so the page can be explained without it
+	body = _IMAGE.sub(lambda m: f"(screenshot: {m.group(1).strip()})" if m.group(1).strip() else "", body)
+	body = _DOC_LINK.sub(lambda m: f"]({DOCS_ROOT.rstrip('/')}{m.group(1)})", body)
+	body = re.sub(r"\n{3,}", "\n\n", body)
 	title = re.sub(r"\s*\|[^|]*Documentation$", "", (meta.get("title") or "").replace("\\n", " ")).strip()
 	out = {
 		"title": title or url.rsplit("/", 1)[-1],
@@ -257,6 +262,13 @@ def read_page(url, max_chars=MAX_PAGE_CHARS):
 	}
 	if len(body) > max_chars:
 		out["truncated"] = True
+	related = []
+	for m in re.finditer(r"\[([^\]]+)\]\((https://docs\.frappe\.io/[^)\s#]+)", body):
+		link = m.group(2).removesuffix(".md")
+		if link != out["url"] and link not in {r["url"] for r in related}:
+			related.append({"title": m.group(1).strip(), "url": link})
+	if related:
+		out["related"] = related[:MAX_RELATED]  # pages this one points to, for the next question
 	return out
 
 
@@ -295,7 +307,8 @@ DOCS_TOOLS = {
 			"site (ERPNext, Frappe HR, CRM, Helpdesk, Learning, Lending, Education, Insights, Builder, "
 			"Raven, Drive, Wiki and the Frappe Framework; Frappe Cloud on request). With query it returns "
 			"the best matching pages (title, link, section, summary) and the text of the best one; with url "
-			"it returns the text of that page. Each page carries its link and when it was last updated. "
+			"it returns the text of that page, with screenshots given as what they show and the pages it "
+			"links to. Each page carries its link and when it was last updated. "
 			"Only docs.frappe.io is read, and nothing about the site is sent."
 		),
 		"inputSchema": schema(

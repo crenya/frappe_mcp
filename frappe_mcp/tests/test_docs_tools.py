@@ -38,9 +38,9 @@ updated: "2026-08-02"
 
 # Payment Terms
 
-![screenshot](/files/terms.png)
+![Terms form](/files/terms.png)
 
-Payment terms split an invoice into instalments.
+Payment terms split an invoice into instalments. Paid with a [Payment Entry](/erpnext/payment-entry).
 """
 
 
@@ -104,7 +104,13 @@ class TestFrappeDocs(FrappeTestCase):
 		self.assertEqual(page["title"], "Payment Terms")
 		self.assertEqual(page["updated"], "2026-08-02")
 		self.assertIn("instalments", page["content"])
-		self.assertNotIn("screenshot", page["content"])
+		self.assertIn("(screenshot: Terms form)", page["content"])
+		self.assertNotIn("/files/terms.png", page["content"])
+		self.assertIn("](https://docs.frappe.io/erpnext/payment-entry)", page["content"])
+		self.assertEqual(
+			page["related"],
+			[{"title": "Payment Entry", "url": "https://docs.frappe.io/erpnext/payment-entry"}],
+		)
 		self.assertNotIn("title:", page["content"])
 
 	def test_only_installed_apps_searched_and_cached(self):

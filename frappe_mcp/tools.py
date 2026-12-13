@@ -29,6 +29,7 @@ from frappe_mcp.compare_tools import COMPARE_TOOLS
 from frappe_mcp.compliance_status import COMPLIANCE_TOOLS
 from frappe_mcp.dashboard_tools import DASHBOARD_TOOLS
 from frappe_mcp.day_tools import DAY_TOOLS
+from frappe_mcp.docs_tools import DOCS_TOOLS
 from frappe_mcp.exchange_tools import EXCHANGE_TOOLS
 from frappe_mcp.explain_tools import EXPLAIN_TOOLS
 from frappe_mcp.gratuity_tools import GRATUITY_TOOLS
@@ -920,6 +921,7 @@ TOOLS.update(AGENT_TASK_TOOLS)
 TOOLS.update(APP_MAP_TOOLS)
 TOOLS.update(MASTER_TOOLS)
 TOOLS.update(HOWTO_TOOLS)
+TOOLS.update(DOCS_TOOLS)
 TOOLS.update(SUMMARY_TOOLS)
 TOOLS.update(METRIC_TOOLS)
 TOOLS.update(REPORT_FILE_TOOLS)

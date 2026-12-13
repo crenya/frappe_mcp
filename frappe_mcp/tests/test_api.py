@@ -225,9 +225,10 @@ class TestMCPEndpoint(FrappeTestCase):
 			self.assertIs(
 				tool["annotations"]["readOnlyHint"], TOOLS[tool["name"]]["annotations"]["readOnlyHint"]
 			)
-			# only save_agent_report reaches outside the site (it emails the report)
+			# only these reach outside the site (emailing a report, reading docs.frappe.io)
 			self.assertIs(
-				tool["annotations"]["openWorldHint"], tool["name"] in ("save_agent_report", "email_report")
+				tool["annotations"]["openWorldHint"],
+				tool["name"] in ("save_agent_report", "email_report", "frappe_docs"),
 			)
 			self.assertTrue(tool["annotations"]["title"])
 			for path in _untyped(tool["inputSchema"]):

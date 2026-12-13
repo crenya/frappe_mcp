@@ -37,7 +37,7 @@ DOCS_BASE = {
 	"hrms": "https://docs.frappe.io/hr/",
 	"crm": "https://docs.frappe.io/crm/",
 	"helpdesk": "https://docs.frappe.io/helpdesk/",
-	"lms": "https://docs.frappe.io/lms/",
+	"lms": "https://docs.frappe.io/learning/",
 	"lending": "https://docs.frappe.io/lending/",
 }
 DOCS_CACHE_SECONDS = 7 * 24 * 3600

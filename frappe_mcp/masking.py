@@ -12,14 +12,16 @@ The code -> value table of one answer travels in the result's `_meta` (key `cren
 an MCP client keeps for showing the answer to the user and does not send to the model. Masking is
 switched in MCP Settings: Off, When the client asks (header `X-MCP-Mask: 1`), or Always.
 
-Masking works on the fields that hold such data and on any other text in the same answer that repeats
-a value already masked; free text the model has never been shown as a field (a note naming a person
-who is not a party) can still pass through.
+Masking works on the fields that hold such data, on any other text in the same answer that repeats
+a value already masked, and on the name of any customer, supplier, lead or employee of the site
+wherever it appears (remarks, comments, notes, descriptions). A person who is none of these (a
+contact's name typed into a note) can still pass through.
 """
 
 import hashlib
 import hmac
 import re
+import time
 
 import frappe
 
@@ -134,13 +136,78 @@ def _distinctive(value):
 	)
 
 
+# Names of the site's parties, looked for in any text. Kept in the worker's memory per site, since a
+# big site has tens of thousands and the cache would send them all on every request.
+DIRECTORY_SECONDS = 3600
+DIRECTORY_MAX = 200_000  # a site with more parties than this is masked by field only
+DIRECTORY_SOURCES = (
+	("Customer", "Customer", ("name", "customer_name")),
+	("Supplier", "Supplier", ("name", "supplier_name")),
+	("Lead", "Lead", ("lead_name", "company_name")),
+	("Employee", "Employee", ("employee_name",)),
+)
+MAX_NAME_WORDS = 8
+_WORD = re.compile(r"[^\W_][\w&'.@/-]*")
+_directories = {}  # site -> (expires, {normalised name: (kind, name)}, longest name in words)
+
+
+def _norm(text):
+	return " ".join(text.split()).casefold()
+
+
+def directory():
+	"""(names, longest): the site's party names for masking in any text; empty if they cannot be read."""
+	try:
+		return _directory()
+	except Exception:
+		frappe.log_error(title="frappe_mcp: masking directory")
+		return {}, 1
+
+
+def _directory():
+	site = frappe.local.site
+	cached = _directories.get(site)
+	if cached and cached[0] > time.monotonic():
+		return cached[1], cached[2]
+	names, longest = {}, 1
+	total = 0
+	for doctype, kind, fields in DIRECTORY_SOURCES:
+		if not frappe.db.table_exists(doctype):
+			continue
+		have = [f for f in fields if f == "name" or frappe.get_meta(doctype).has_field(f)]
+		if not have:
+			continue
+		total += frappe.db.count(doctype)
+		if total > DIRECTORY_MAX:
+			names, longest = {}, 1
+			break
+		for row in frappe.get_all(doctype, fields=have, as_list=True, order_by="creation"):
+			for value in row:
+				value = (value or "").strip()
+				if not value or value in KEEP or not _distinctive(value) or CODE_RE.fullmatch(value):
+					continue
+				key = _norm(value)
+				names.setdefault(key, (kind, value))
+				longest = max(longest, min(len(key.split()), MAX_NAME_WORDS))
+	if len(_directories) > 32:
+		_directories.clear()
+	_directories[site] = (time.monotonic() + DIRECTORY_SECONDS, names, longest)
+	return names, longest
+
+
+def clear_directory():
+	_directories.pop(getattr(frappe.local, "site", None), None)
+
+
 class Masker:
 	"""Masks one answer and remembers what it masked (code -> value)."""
 
-	def __init__(self):
+	def __init__(self, names=None):
 		self.table = {}  # code -> value
 		self.by_value = {}  # value -> code
 		self._compiled = None
+		# the site's party names (see directory()); None for none
+		self.names, self.longest = names if names else ({}, 1)
 
 	def mask_value(self, kind, value):
 		if not isinstance(value, str):
@@ -194,7 +261,34 @@ class Masker:
 		pattern = self._pattern()
 		if pattern is not None:
 			text = pattern.sub(lambda m: self.by_value[m.group(0)], text)
+		if self.names and any(c.isalpha() for c in text):
+			text = self._names_in(text)
 		return text
+
+	def _names_in(self, text):
+		"""Any party name of the site in this text, as a code: the longest name starting at each word."""
+		words = [(m.start(), m.end()) for m in _WORD.finditer(text)]
+		out, at, i = [], 0, 0
+		while i < len(words):
+			hit = None
+			for j in range(min(len(words), i + self.longest) - 1, i - 1, -1):
+				start, end = words[i][0], words[j][1]
+				phrase = text[start:end]
+				found = self.names.get(_norm(phrase))
+				if found is None and phrase.endswith("."):
+					found, end = self.names.get(_norm(phrase[:-1])), end - 1
+				if found is not None and not CODE_RE.fullmatch(phrase) and text[end : end + 1] != "~":
+					hit = (start, end, found, j)
+					break
+			if hit:
+				start, end, (kind, value), j = hit
+				out.append(text[at:start])
+				out.append(self.mask_value(kind, value))
+				at, i = end, j + 1
+			else:
+				i += 1
+		out.append(text[at:])
+		return "".join(out)
 
 	def _pattern(self):
 		"""One expression for every masked value, longest first ("Al Noor Trading LLC" before "Al Noor

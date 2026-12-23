@@ -65,6 +65,41 @@ class TestMasker(FrappeTestCase):
 		)
 		self.assertEqual(found, {code: "Zed Holdings"})
 
+	def test_party_names_in_any_text(self):
+		names = {
+			masking._norm(v): (k, v)
+			for k, v in (
+				("Customer", "Al Noor Trading LLC"),
+				("Employee", "Priya Menon"),
+				("Customer", "Al Noor"),
+			)
+		}
+		m = masking.Masker((names, 4))
+		out = m.mask(
+			{
+				"remarks": "Collected from al noor trading llc. Approved by Priya Menon, see Al Noor Branch",
+				"note": "Al Noor~X is not a code; Priya Menonx is not her",
+				"count": 3,
+			}
+		)
+		long_code = masking.code_for("Customer", "Al Noor Trading LLC")
+		self.assertEqual(
+			out["remarks"],
+			f"Collected from {long_code}. Approved by {masking.code_for('Employee', 'Priya Menon')}, "
+			f"see {masking.code_for('Customer', 'Al Noor')} Branch",
+		)
+		self.assertEqual(out["note"], "Al Noor~X is not a code; Priya Menonx is not her")
+		self.assertEqual(m.table[long_code], "Al Noor Trading LLC")  # the real spelling, for the user
+
+	def test_directory_reads_the_sites_parties(self):
+		masking.clear_directory()
+		names, longest = masking.directory()
+		any_customer = frappe.db.get_value("Customer", {}, "customer_name")
+		if any_customer and masking._distinctive(any_customer):
+			self.assertIn(masking._norm(any_customer), names)
+		self.assertGreaterEqual(longest, 1)
+		self.assertTrue(all(masking._distinctive(v) for _, v in names.values()))
+
 
 class TestMaskedEndpoint(FrappeTestCase):
 	def setUp(self):

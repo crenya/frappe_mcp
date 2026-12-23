@@ -1,0 +1,254 @@
+"""Personal data masked before it reaches the language model, and unmasked on the way back.
+
+When masking is on for a request, every tool result has the names of customers, suppliers, leads,
+contacts and employees, and email addresses, phone numbers, tax IDs (GSTIN, PAN, VAT, TRN), addresses
+and bank account numbers replaced by stable codes such as `Customer~K7Q2MX`. The same value always
+gets the same code on this site (a keyed hash, so a code reveals nothing), so the model can still
+count, group, compare and refer to a party across questions. Codes the model sends back in tool
+arguments are turned into the real values before the tool runs, so searches, filters and documents
+use the real data.
+
+The code -> value table of one answer travels in the result's `_meta` (key `crenya/masked`), which
+an MCP client keeps for showing the answer to the user and does not send to the model. Masking is
+switched in MCP Settings: Off, When the client asks (header `X-MCP-Mask: 1`), or Always.
+
+Masking works on the fields that hold such data and on any other text in the same answer that repeats
+a value already masked; free text the model has never been shown as a field (a note naming a person
+who is not a party) can still pass through.
+"""
+
+import hashlib
+import hmac
+import re
+
+import frappe
+
+META_KEY = "crenya/masked"
+HEADER = "X-MCP-Mask"
+CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CODE_LEN = 6
+KINDS = ("Customer", "Supplier", "Lead", "Person", "Employee", "Email", "Phone", "TaxID", "Address", "Bank")
+CODE_RE = re.compile(r"\b(" + "|".join(KINDS) + r")~([" + CODE_CHARS + r"]{" + str(CODE_LEN) + r"})\b")
+CACHE_PREFIX = "frappe_mcp:mask:"
+
+# field name -> kind of value it holds (exact names, as tools return them)
+FIELD_KINDS = {
+	"customer": "Customer",
+	"customer_name": "Customer",
+	"customer_title": "Customer",
+	"supplier": "Supplier",
+	"supplier_name": "Supplier",
+	"supplier_title": "Supplier",
+	"lead_name": "Lead",
+	"company_name_lead": "Lead",
+	"party": "Person",
+	"party_name": "Person",
+	"party_title": "Person",
+	"party_full_name": "Person",
+	"paid_from_party_name": "Person",
+	"paid_to_party_name": "Person",
+	"contact_person": "Person",
+	"contact_display": "Person",
+	"contact_name": "Person",
+	"full_name": "Person",
+	"first_name": "Person",
+	"middle_name": "Person",
+	"last_name": "Person",
+	"employee_name": "Employee",
+	"employee_title": "Employee",
+	"approver_name": "Employee",
+	"leave_approver_name": "Employee",
+	"email": "Email",
+	"email_id": "Email",
+	"contact_email": "Email",
+	"personal_email": "Email",
+	"company_email": "Email",
+	"prefered_email": "Email",
+	"user_id": "Email",
+	"phone": "Phone",
+	"phone_no": "Phone",
+	"mobile_no": "Phone",
+	"contact_mobile": "Phone",
+	"contact_phone": "Phone",
+	"cell_number": "Phone",
+	"tax_id": "TaxID",
+	"gstin": "TaxID",
+	"gst_number": "TaxID",
+	"customer_gstin": "TaxID",
+	"supplier_gstin": "TaxID",
+	"billing_address_gstin": "TaxID",
+	"pan": "TaxID",
+	"pan_number": "TaxID",
+	"vat_number": "TaxID",
+	"trn": "TaxID",
+	"address_display": "Address",
+	"address_line1": "Address",
+	"address_line2": "Address",
+	"shipping_address": "Address",
+	"customer_address": "Address",
+	"supplier_address": "Address",
+	"current_address": "Address",
+	"permanent_address": "Address",
+	"bank_account_no": "Bank",
+	"iban": "Bank",
+	"bank_ac_no": "Bank",
+}
+# a party_type next to `party` says what the party is
+PARTY_KINDS = {"Customer": "Customer", "Supplier": "Supplier", "Employee": "Employee"}
+# patterns masked anywhere in text, whatever the field
+EMAIL_RE = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
+GSTIN_RE = re.compile(r"\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b")
+# values that are not personal however the field is named
+KEEP = {"", "Administrator", "Guest", "All", "None", "System"}
+
+
+def wanted(settings):
+	"""Whether this request is masked: the site's setting, and the client's header."""
+	# empty on sites upgraded from before the setting existed: the default, which only acts on request
+	mode = (settings.get("mask_personal_data") or "When the client asks") if settings else "Off"
+	if mode == "Always":
+		return True
+	if mode == "When the client asks":
+		request = getattr(frappe.local, "request", None)
+		return bool(request and request.headers.get(HEADER) in ("1", "true", "yes"))
+	return False
+
+
+def _secret():
+	return (frappe.local.conf.get("encryption_key") or frappe.local.site or "frappe_mcp").encode()
+
+
+def code_for(kind, value):
+	digest = hmac.new(_secret(), f"{kind}\x00{value}".encode(), hashlib.sha256).digest()
+	n = int.from_bytes(digest[:8], "big")
+	chars = []
+	for _ in range(CODE_LEN):
+		n, r = divmod(n, len(CODE_CHARS))
+		chars.append(CODE_CHARS[r])
+	return f"{kind}~{''.join(chars)}"
+
+
+def _distinctive(value):
+	return "@" in value or (
+		len(value) >= 6 and (" " in value or len(value) >= 8 or any(c.isdigit() for c in value))
+	)
+
+
+class Masker:
+	"""Masks one answer and remembers what it masked (code -> value)."""
+
+	def __init__(self):
+		self.table = {}  # code -> value
+		self.by_value = {}  # value -> code
+		self._compiled = None
+
+	def mask_value(self, kind, value):
+		if not isinstance(value, str):
+			return value
+		text = value.strip()
+		if text in KEEP or CODE_RE.fullmatch(text) or len(text) < 2:
+			return value
+		code = self.by_value.get(text)
+		if code is None:
+			code = code_for(kind, text)
+			self.by_value[text] = code
+			self.table[code] = text
+		return code
+
+	def walk(self, node, parent_key=None, party_kind=None):
+		if isinstance(node, dict):
+			kind_of_party = (
+				PARTY_KINDS.get(node.get("party_type")) if isinstance(node.get("party_type"), str) else None
+			)
+			out = {}
+			for key, value in node.items():
+				kind = FIELD_KINDS.get(key) if isinstance(key, str) else None
+				if key == "party" and kind_of_party:
+					kind = kind_of_party
+				if kind and isinstance(value, str):
+					out[key] = self.mask_value(kind, value)
+				elif kind and isinstance(value, list) and all(isinstance(v, str) for v in value):
+					out[key] = [self.mask_value(kind, v) for v in value]
+				else:
+					out[key] = self.walk(value, key, kind_of_party)
+			return out
+		if isinstance(node, list):
+			return [self.walk(v, parent_key, party_kind) for v in node]
+		return node
+
+	def scrub(self, node):
+		"""Second pass: any text that repeats a masked value, or holds an email or GSTIN, is masked."""
+		if isinstance(node, dict):
+			return {k: self.scrub(v) for k, v in node.items()}
+		if isinstance(node, list):
+			return [self.scrub(v) for v in node]
+		if isinstance(node, str):
+			return self.scrub_text(node)
+		return node
+
+	def scrub_text(self, text):
+		if not text or CODE_RE.fullmatch(text):
+			return text
+		text = EMAIL_RE.sub(lambda m: self.mask_value("Email", m.group(0)), text)
+		text = GSTIN_RE.sub(lambda m: self.mask_value("TaxID", m.group(0)), text)
+		pattern = self._pattern()
+		if pattern is not None:
+			text = pattern.sub(lambda m: self.by_value[m.group(0)], text)
+		return text
+
+	def _pattern(self):
+		"""One expression for every masked value, longest first ("Al Noor Trading LLC" before "Al Noor
+		Trading"), matched as whole words so a customer named "Cash" leaves "Cash in hand" alone."""
+		# only distinctive values are looked for in other text: a party named "Cash" or "Ali" stays
+		# masked in its own fields but must not turn "Cash in hand" or "Alias" into codes
+		values = [v for v in self.by_value if _distinctive(v)]
+		if not values:
+			return None
+		if self._compiled is None or self._compiled[0] != len(values):
+			alternation = "|".join(re.escape(v) for v in sorted(values, key=len, reverse=True))
+			self._compiled = (len(values), re.compile(rf"(?<![\w~])(?:{alternation})(?![\w~])"))
+		return self._compiled[1]
+
+	def seed(self, table):
+		"""Values the model already knows by code (from its arguments) keep that code in the answer."""
+		for code, value in table.items():
+			self.table[code] = value
+			self.by_value.setdefault(value, code)
+
+	def mask(self, output):
+		return self.scrub(self.walk(output))
+
+
+TABLE_SECONDS = 30 * 24 * 3600
+
+
+def remember(table):
+	"""Keep code -> value for this user, so codes the model sends back later can be turned into the
+	real values (kept 30 days; the client keeps its own copy for the conversation too)."""
+	if not table:
+		return
+	key = CACHE_PREFIX + frappe.session.user
+	for code, value in table.items():
+		frappe.cache.hset(key, code, value)
+	frappe.cache.expire(frappe.cache.make_key(key), TABLE_SECONDS)
+
+
+def unmask(node, found=None):
+	"""Tool arguments with every known code turned back into its real value; `found` collects the
+	codes that were turned (code -> value)."""
+	if isinstance(node, dict):
+		return {k: unmask(v, found) for k, v in node.items()}
+	if isinstance(node, list):
+		return [unmask(v, found) for v in node]
+	if isinstance(node, str) and "~" in node:
+		return CODE_RE.sub(lambda m: _lookup(m.group(0), found), node)
+	return node
+
+
+def _lookup(code, found):
+	value = frappe.cache.hget(CACHE_PREFIX + frappe.session.user, code)
+	if not isinstance(value, str):
+		return code
+	if found is not None:
+		found[code] = value
+	return value

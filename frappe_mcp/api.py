@@ -441,7 +441,7 @@ def _tools_call(settings, user, msg_id, params, stateless=False):
 		# extra MCP content blocks (images from read_attachment) travel next to the JSON text
 		extra = output.pop("_content", None) if isinstance(output, dict) else None
 		if masked:
-			masker = masking.Masker()
+			masker = masking.Masker(masking.directory())
 			masker.seed(known)
 			output = masker.mask(json.loads(json.dumps(output, default=str)))
 		# round-trip so that structuredContent is guaranteed plain JSON
@@ -459,7 +459,7 @@ def _tools_call(settings, user, msg_id, params, stateless=False):
 		error = str(e) or _("Tool error")
 		shown = error
 		if masked:
-			masker = masking.Masker()
+			masker = masking.Masker(masking.directory())
 			masker.seed(known)
 			shown = masker.scrub_text(error)
 		result = {"content": [{"type": "text", "text": shown}], "isError": True}

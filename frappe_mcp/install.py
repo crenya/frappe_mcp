@@ -24,6 +24,14 @@ def after_migrate():
 	clear_app_map_cache()
 	clear_profile_cache()
 	clear_error_index()
+	# the new code's messages are indexed in the background, so no user waits for it
+	frappe.enqueue(
+		"frappe_mcp.error_tools.warm_error_index",
+		queue="long",
+		job_id="frappe_mcp_warm_error_index",
+		deduplicate=True,
+		enqueue_after_commit=True,
+	)
 
 
 def ensure_defaults():

@@ -78,7 +78,7 @@ def _activity(readable):
 
 
 LAYOUT_TYPES = ("Section Break", "Column Break", "Tab Break", "HTML", "Fold", "Heading", "Button")
-# background jobs and logs ERPNext submits by itself: not business activity
+# background jobs, logs and ledgers the apps submit by themselves: not business activity
 SYSTEM_DOCTYPES = {
 	"Repost Item Valuation",
 	"Repost Payment Ledger",
@@ -90,6 +90,7 @@ SYSTEM_DOCTYPES = {
 	"Bulk Transaction Log",
 	"Transaction Deletion Record",
 	"Ledger Merge",
+	"Leave Ledger Entry",  # HRMS writes it for every leave allocation, application and expiry
 }
 
 

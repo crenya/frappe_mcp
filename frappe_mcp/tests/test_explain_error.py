@@ -99,6 +99,24 @@ class TestExplainError(FrappeTestCase):
 		):
 			error_tools.explain_error("Some other message that is long enough")
 
+	def test_index_warmed_after_migrate(self):
+		from frappe_mcp import install
+
+		with patch.object(frappe, "enqueue") as enqueue:
+			install.after_migrate()
+		enqueue.assert_called_once()
+		self.assertEqual(enqueue.call_args.args[0], "frappe_mcp.error_tools.warm_error_index")
+		error_tools.clear_error_index()
+		with patch.object(
+			error_tools, "_build_index", return_value=[("Some message here", "x.py", 1)]
+		) as build:
+			error_tools.warm_error_index()
+		self.assertEqual(build.call_count, len(frappe.get_installed_apps()))
+		with patch.object(error_tools, "_build_index") as again:
+			error_tools.warm_error_index()
+		again.assert_not_called()  # already in the cache
+		error_tools.clear_error_index()
+
 	def test_unknown_message(self):
 		r = error_tools.explain_error("zzqx wobble frobnicator exploded unexpectedly")
 		self.assertEqual(r["matches"], [])

@@ -68,6 +68,10 @@ class TestSiteProfile(FrappeTestCase):
 		self.assertIn(("ToDo", "date"), fields)
 		self.assertNotIn(("ToDo", "description"), fields)  # already mandatory in the standard DocType
 
+	def test_ledgers_the_apps_write_are_not_activity(self):
+		self.assertIn("Leave Ledger Entry", profile_tools.SYSTEM_DOCTYPES)
+		self.assertIn("Repost Item Valuation", profile_tools.SYSTEM_DOCTYPES)
+
 	def test_switches_and_features_off(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
 		on, _off = profile_tools._switches()

@@ -119,6 +119,16 @@ def clear_error_index():
 	frappe.cache.delete_keys(RESULT_PREFIX)
 
 
+def warm_error_index():
+	"""Build every app's index ahead of the first lookup (run in the background after migrate), so the
+	first error a user asks about is answered as fast as the rest."""
+	for app in frappe.get_installed_apps():
+		try:
+			_index(app)
+		except Exception:
+			frappe.log_error(title=f"frappe_mcp: error index of {app} could not be built")
+
+
 def _score(template, message_lower):
 	"""How much of the message this template explains: its literal parts must all appear, in order,
 	and cover most of the message (the rest being the values filled in)."""

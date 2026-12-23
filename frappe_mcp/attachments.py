@@ -456,9 +456,7 @@ ATTACHMENT_TOOLS = {
 		"func": attach_file,
 		"annotations": WRITE_ANNOTATIONS,
 		"title": "Attach File",
-		"description": (
-			"Attach a file to a document, sent as base64 (up to 15 MB) in content_base64."
-		),
+		"description": ("Attach a file to a document, sent as base64 (up to 15 MB) in content_base64."),
 		"inputSchema": schema(
 			{
 				**_ATTACH_INPUT,

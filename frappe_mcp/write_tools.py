@@ -451,9 +451,7 @@ WRITE_ANNOTATIONS = {
 WRITE_TOOLS = {
 	"create_document": {
 		"func": create_document,
-		"description": (
-			"Create a new document (saved as draft for submittable DocTypes)."
-		),
+		"description": ("Create a new document (saved as draft for submittable DocTypes)."),
 		"inputSchema": schema({"doctype": _DOCTYPE, "values": _VALUES}, ["doctype", "values"]),
 		"annotations": WRITE_ANNOTATIONS,
 	},

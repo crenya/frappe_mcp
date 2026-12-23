@@ -464,8 +464,7 @@ EXCHANGE_TOOLS = {
 			"amount x (payment rate - invoice rate), the Exchange Gain Or Loss journals that booked it; causes: "
 			"paid at another rate, journal missing, not settled yet, same currency, a revaluation of the party. "
 			"Without a document: the company's gain/loss accounts over a period split into realised on payments, "
-			"unrealised revaluation and manual postings, with the largest vouchers. Answer with the steps in the "
-			"user's language, the causes and the check_in_erpnext link."
+			"unrealised revaluation and manual postings, with the largest vouchers."
 		),
 		"inputSchema": schema(
 			{

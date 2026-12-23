@@ -57,6 +57,7 @@ class TestAppMap(FrappeTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
 		frappe.local.frappe_mcp_app_tools = None
+		apps.clear_app_map_cache()
 
 	def tearDown(self):
 		frappe.local.frappe_mcp_app_tools = None
@@ -72,8 +73,29 @@ class TestAppMap(FrappeTestCase):
 		res = call_tool("describe_app", {"app": "frappe", "module": "Desk"})
 		self.assertIn("docstatus", res["guide"])
 		self.assertEqual([m["module"] for m in res["modules"]], ["Desk"])
-		names = {d["name"] for d in res["modules"][0]["doctypes"]} | set(res["modules"][0].get("empty", []))
+		self.assertIn("doctypes", res["parts"])
+		full = call_tool("describe_app", {"app": "frappe", "module": "Desk", "part": "doctypes"})
+		names = {d["name"] for d in full["modules"][0]["doctypes"]} | set(full["modules"][0].get("empty", []))
 		self.assertIn("ToDo", names)
+		self.assertNotIn("guide", full)  # a part holds only its own section
+
+	def test_summary_is_compact_and_cached(self):
+		res = call_tool("describe_app", {"app": "frappe"})
+		self.assertTrue(all(isinstance(e, str) and " -> " in e for e in res["flow"]))
+		self.assertTrue(all(set(w) == {"workspace", "cards"} for w in res["workspaces"]))
+		self.assertEqual(res["report_count"] >= len(res["reports"]), True)
+		with patch.object(apps, "_describe_one") as again:
+			self.assertEqual(call_tool("describe_app", {"app": "frappe"}), res)
+		again.assert_not_called()
+		apps.clear_app_map_cache()
+		with self.assertRaisesRegex(ToolError, "part must be one of"):
+			call_tool("describe_app", {"app": "frappe", "part": "everything"})
+
+	def test_cache_is_per_user(self):
+		self.assertNotEqual(
+			apps._cache_key("frappe", None, "summary"),
+			(frappe.set_user("Guest"), apps._cache_key("frappe", None, "summary"))[1],
+		)
 
 	def test_app_is_explained_from_its_own_definition(self):
 		res = call_tool("describe_app", {"app": "frappe_mcp"})
@@ -81,7 +103,9 @@ class TestAppMap(FrappeTestCase):
 		self.assertIn("frappe_mcp", (res["readme"] or "").lower())
 		self.assertTrue(res.get("description"))
 		# the connector's own settings stay hidden like every blocked DocType
-		self.assertNotIn("MCP Settings", [x["settings"] for x in res["settings"]])
+		self.assertNotIn("MCP Settings", res["settings"])
+		full = call_tool("describe_app", {"app": "frappe_mcp", "part": "settings"})
+		self.assertNotIn("MCP Settings", [x["settings"] for x in full["settings"]])
 		self.assertIn("flow", res)
 		self.assertIn("workspaces", res)
 		self.assertIsInstance(res["automation"], dict)
@@ -123,6 +147,7 @@ class TestAppTools(FrappeTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
 		frappe.local.frappe_mcp_app_tools = None
+		apps.clear_app_map_cache()
 		self.settings = frappe.get_single("MCP Settings")
 
 	def tearDown(self):

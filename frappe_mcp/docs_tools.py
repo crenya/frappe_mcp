@@ -123,7 +123,7 @@ def _indexes(spaces):
 	"""Entries of each space's index, from the cache or fetched (in parallel) when missing."""
 	out, missing = {}, []
 	for space in spaces:
-		cached = frappe.cache.get_value(f"frappe_mcp:docs_index:{space}")
+		cached = frappe.cache.get_value(f"frappe_mcp:docs_index:{space}", expires=True)
 		if cached is not None:
 			out[space] = json.loads(cached)
 		else:
@@ -237,7 +237,7 @@ def _page_url(url):
 def read_page(url, max_chars=MAX_PAGE_CHARS):
 	url = _page_url(url)
 	key = f"frappe_mcp:docs_page:{url}"
-	text = frappe.cache.get_value(key)
+	text = frappe.cache.get_value(key, expires=True)
 	if text is None:
 		try:
 			text = _get(url + ".md")

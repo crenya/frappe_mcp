@@ -516,8 +516,7 @@ ATTENDANCE_TOOLS = {
 			"they give; then the causes: no shift, check-ins outside the shift or skipped, a single check-in, hours "
 			"below the absent / half-day threshold, late entry / early exit, not processed yet (last sync before the "
 			"shift end), no check-ins, holiday, leave not approved, marked by hand. Without employee, the user's own; "
-			"without date, today. Answer with the steps in the user's language, the causes and the check_in_erpnext "
-			"link."
+			"without date, today."
 		),
 		"inputSchema": schema(
 			{

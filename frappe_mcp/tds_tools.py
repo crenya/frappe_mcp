@@ -456,8 +456,7 @@ TDS_TOOLS = {
 			"bonus): the new annual tax and the new TDS per remaining period. Causes: no tax component, payroll period "
 			"or slab, within the relief limit, marginal relief, conditional slabs, no exemption declared, the "
 			"projection changed, catch-up after months with no tax, one-off earnings. By slip, or employee (default "
-			"the user's own) and a date. Answer with the steps in the user's language, the causes and the "
-			"check_in_erpnext link."
+			"the user's own) and a date."
 		),
 		"inputSchema": schema(
 			{

@@ -310,8 +310,7 @@ BALANCE_SHEET_TOOLS = {
 			"Ledger on a date: assets, liabilities, equity and the profit not yet closed, and the difference; then "
 			"the causes: the provisional profit line (expected), vouchers whose debits and credits differ (listed), "
 			"accounts without a root type, postings on group accounts, a balance left on Temporary Opening, entries "
-			"of a finance book; when the ledger balances, the report filters to compare. Answer with the figures, "
-			"the causes and the check_in_erpnext links."
+			"of a finance book; when the ledger balances, the report filters to compare."
 		),
 		"inputSchema": schema(
 			{

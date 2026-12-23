@@ -359,8 +359,7 @@ RECEIVABLE_TOOLS = {
 			"Ledger balance, the report's balance and the difference on a date, then what causes it: journal "
 			"entries posted on the account without a customer / supplier (listed, fix by amending with the party), "
 			"vouchers of the last `days` whose payment ledger differs from their GL entries (repost them), the part "
-			"older than that; or, when they agree, the report filters to compare. Answer with the figures, the "
-			"vouchers to fix and the check_in_erpnext links."
+			"older than that; or, when they agree, the report filters to compare."
 		),
 		"inputSchema": schema(
 			{

@@ -15,9 +15,11 @@ def after_install():
 
 def after_migrate():
 	ensure_defaults()
+	from frappe_mcp.apps import clear_app_map_cache
 	from frappe_mcp.compliance_status import clear_cache
 
 	clear_cache()
+	clear_app_map_cache()
 
 
 def ensure_defaults():

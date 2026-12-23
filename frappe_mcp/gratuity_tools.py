@@ -322,8 +322,7 @@ GRATUITY_TOOLS = {
 			"causes: not relieved yet (figures for a date), below the minimum years, unpaid days taken out, a "
 			'component missing from the slip, no slab, "current slab" applied to all years, a saved amount that '
 			"no longer matches. For a Gratuity, or an employee (default the user's own) with an optional rule and "
-			"relieving date. Answer with the steps in the user's language, the causes and the check_in_erpnext "
-			"link; it is the site's rule, not the law."
+			"relieving date. The figures are the site's rule, not the law."
 		),
 		"inputSchema": schema(
 			{

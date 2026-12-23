@@ -668,8 +668,7 @@ EXPLAIN_TOOLS = {
 			"payment ledger: the invoice amount, every payment, journal entry and credit note linked to it with the "
 			"running outstanding, then the causes found: a payment of the same party not linked to the invoice "
 			"(fix in Payment Reconciliation), a payment still in draft, a rounding leftover, a foreign currency "
-			"difference, a stored outstanding that is out of date, or simply unpaid. Answer with the steps as a short "
-			"calculation in the user's language, the cause, and the check_in_erpnext link."
+			"difference, a stored outstanding that is out of date, or simply unpaid."
 		),
 		"inputSchema": schema(
 			{
@@ -690,7 +689,7 @@ EXPLAIN_TOOLS = {
 			"account balance and the difference on a date, then the vouchers of the last `days` that cause it (a "
 			"journal entry made by hand on the stock account, a movement with no accounting, stock and accounting "
 			"that differ), the part older than that, and stock reposts that are queued or failed; or that perpetual "
-			"inventory is off. Answer with the figures, the vouchers to fix and the check_in_erpnext links."
+			"inventory is off."
 		),
 		"inputSchema": schema(
 			{

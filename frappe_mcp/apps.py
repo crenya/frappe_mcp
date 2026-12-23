@@ -18,6 +18,8 @@ readOnlyHint true is treated as a change: it needs Allow Write (and a write role
 is refused under Write Mode "Drafts Only", because the connector cannot see what it changes.
 """
 
+import hashlib
+import json
 import os
 import re
 
@@ -317,6 +319,12 @@ def _workflows(doctypes):
 README_MAX = 6000
 MAX_FLOW = 80
 MAX_SETTINGS = 8
+README_SUMMARY = 2500
+MAX_FLOW_SUMMARY = 60
+MAX_REPORTS_SUMMARY = 40
+PARTS = ("summary", "doctypes", "flow", "workspaces", "settings", "automation", "reports", "readme")
+APP_MAP_CACHE_PREFIX = "frappe_mcp:app_map:"
+APP_MAP_CACHE_SECONDS = 15 * 60
 
 
 def _about(app):
@@ -453,10 +461,21 @@ def _automation(app, names):
 	return out
 
 
-def describe_app(*, app=None, module=None):
-	from frappe_mcp.tools import TOOLS, _report_allowed
+def describe_app(*, app=None, module=None, part="summary"):
+	from frappe_mcp.tools import TOOLS
+
+	if part not in PARTS:
+		raise ToolError(_("part must be one of: {0}").format(", ".join(PARTS)))
 
 	installed = frappe.get_installed_apps()
+	if app is not None:
+		if app not in installed:
+			raise ToolError(_("App {0} is not installed. Installed: {1}").format(app, ", ".join(installed)))
+		key = _cache_key(app, module, part)
+		cached = frappe.cache.get_value(key, expires=True) if part != "settings" else None
+		if cached is not None:
+			return _with_guide(json.loads(cached), app, part)
+
 	module_app = _module_apps()
 	doctypes = _readable_doctypes()
 	contributed = app_tools(TOOLS)
@@ -485,76 +504,133 @@ def describe_app(*, app=None, module=None):
 			}
 		)
 
-	if app not in installed:
-		raise ToolError(_("App {0} is not installed. Installed: {1}").format(app, ", ".join(installed)))
+	out = jsonable(_describe_one(app, module, part, module_app, doctypes, contributed))
+	if part != "settings":  # the switches as set now, never from a cache
+		frappe.cache.set_value(key, json.dumps(out), expires_in_sec=APP_MAP_CACHE_SECONDS)
+	return _with_guide(out, app, part)
+
+
+def _with_guide(out, app, part):
+	# the guide follows the user's administration rights, so it is added fresh to every answer
+	if part == "summary":
+		out = {**out, "guide": app_guide(app)}
+	return out
+
+
+def _cache_key(app, module, part):
+	# per user and roles (the map follows the user's permissions) and per set of installed app versions, so an
+	# install, uninstall or upgrade never serves an old map; migrate clears it as well
+	versions = "|".join(f"{a}={_app_version(a)}" for a in frappe.get_installed_apps())
+	roles = ",".join(sorted(frappe.get_roles()))
+	stamp = hashlib.md5(f"{versions}#{roles}".encode()).hexdigest()[:10]
+	return f"{APP_MAP_CACHE_PREFIX}{frappe.session.user}:{app}:{module or ''}:{part}:{stamp}"
+
+
+def clear_app_map_cache():
+	frappe.cache.delete_keys(APP_MAP_CACHE_PREFIX)
+
+
+def _describe_one(app, module, part, module_app, doctypes, contributed):
+	from frappe_mcp.tools import _report_allowed
 
 	rows_by_doctype = _approx_rows()
 	own = [d for d in doctypes if module_app.get(d.module) == app and (module is None or d.module == module)]
 	own.sort(key=lambda d: (-rows_by_doctype.get(d.name, 0), d.name))
 	truncated = len(own) > MAX_APP_DOCTYPES
 	own = own[:MAX_APP_DOCTYPES]
-
-	modules = {}
-	for d in own:
-		bucket = modules.setdefault(d.module, {"module": d.module, "doctypes": []})
-		if d.issingle:
-			bucket.setdefault("settings", []).append(d.name)
-			continue
-		records = rows_by_doctype.get(d.name)
-		if records == 0 and not d.custom:
-			# unused here: name only, to keep big apps' maps small
-			bucket.setdefault("empty", []).append(d.name)
-			continue
-		entry = {"name": d.name}
-		if records is not None:
-			entry["approx_records"] = records
-		if d.is_submittable:
-			entry["submittable"] = True
-		if statuses := _statuses(d.name):
-			entry["statuses"] = statuses
-		if d.custom:
-			entry["custom"] = True
-		bucket["doctypes"].append(entry)
-
+	names = [d.name for d in own]
 	app_modules = {m for m, a in module_app.items() if a == app and (module is None or m == module)}
-	reports = []
-	for r in frappe.get_all(
-		"Report",
-		filters={"disabled": 0, "module": ["in", list(app_modules) or [""]]},
-		fields=["name", "report_type", "ref_doctype", "module", "prepared_report"],
-		order_by="name asc",
-	):
-		if not _report_allowed(r):
-			reports.append(r.name)
 
-	return jsonable(
-		{
-			"app": app,
-			"title": _app_title(app),
-			"version": _app_version(app),
-			"guide": app_guide(app),
-			**_about(app),
-			"readme": _readme(app),
-			"modules": [modules[m] for m in sorted(modules)],
-			"flow": _flow([d.name for d in own if not d.issingle]),
-			"workspaces": _workspaces(app_modules),
-			"settings": _settings([d.name for d in own if d.issingle]),
-			"automation": _automation(app, [d.name for d in own]),
-			"truncated": truncated,
-			"reports": reports[:200],
-			"workflows": _workflows([d.name for d in own]),
-			"tools": sorted(t for t, s in contributed.items() if s["app"] == app),
-			"note": _(
-				"approx_records are database estimates, enough to see which DocTypes are in use; 'empty' "
-				"DocTypes hold no records here, 'settings' are single settings pages. reports are the ones "
-				"the user may run (run_report; list_reports shows each one's DocType). "
-				"Read a DocType's fields with describe_doctype before querying it. flow shows which DocType "
-				"links to which (the order documents are made in), workspaces the screens users work from, "
-				"settings the switches as set here, automation what runs by itself; readme is the "
-				"developer's own description of the app. To teach a task, follow with how_to on the DocType."
-			),
-		}
-	)
+	def modules_map(summary):
+		modules = {}
+		for d in own:
+			bucket = modules.setdefault(d.module, {"module": d.module, "doctypes": []})
+			if d.issingle:
+				bucket.setdefault("settings", []).append(d.name)
+				continue
+			records = rows_by_doctype.get(d.name)
+			if records == 0 and not d.custom:
+				# unused here: name only (a count in the summary), to keep big apps' maps small
+				if summary:
+					bucket["empty"] = bucket.get("empty", 0) + 1
+				else:
+					bucket.setdefault("empty", []).append(d.name)
+				continue
+			entry = {"name": d.name}
+			if records is not None:
+				entry["approx_records"] = records
+			if d.is_submittable:
+				entry["submittable"] = True
+			if statuses := _statuses(d.name):
+				entry["statuses"] = statuses
+			if d.custom:
+				entry["custom"] = True
+			bucket["doctypes"].append(entry)
+		return [modules[m] for m in sorted(modules)]
+
+	def reports():
+		out = []
+		for r in frappe.get_all(
+			"Report",
+			filters={"disabled": 0, "module": ["in", list(app_modules) or [""]]},
+			fields=["name", "report_type", "ref_doctype", "module", "prepared_report"],
+			order_by="name asc",
+		):
+			if not _report_allowed(r):
+				out.append(r.name)
+		return out
+
+	head = {
+		"app": app,
+		"title": _app_title(app),
+		"version": _app_version(app),
+	}
+	if part != "summary":
+		section = {
+			"doctypes": lambda: {"modules": modules_map(False), "truncated": truncated},
+			"flow": lambda: {"flow": _flow([d.name for d in own if not d.issingle])},
+			"workspaces": lambda: {"workspaces": _workspaces(app_modules)},
+			"settings": lambda: {"settings": _settings([d.name for d in own if d.issingle])},
+			"automation": lambda: {"automation": _automation(app, names)},
+			"reports": lambda: {"reports": reports()[:200]},
+			"readme": lambda: {**_about(app), "readme": _readme(app)},
+		}[part]()
+		return {**head, "part": part, **section}
+
+	readme = _readme(app)
+	all_reports = reports()
+	flow = _flow([d.name for d in own if not d.issingle])
+	workspaces = _workspaces(app_modules)
+	settings = _settings([d.name for d in own if d.issingle])
+	return {
+		**head,
+		**_about(app),
+		"readme": readme[:README_SUMMARY] + ("\n[...]" if readme and len(readme) > README_SUMMARY else "")
+		if readme
+		else None,
+		"modules": modules_map(True),
+		"truncated": truncated,
+		# who links to whom, as 'From -> To (field)'
+		"flow": [f"{e['from']} -> {e['to']} ({e['field']})" for e in flow[:MAX_FLOW_SUMMARY]],
+		"workspaces": [
+			{"workspace": w["workspace"], "cards": [c["card"] for c in w["cards"]]} for w in workspaces
+		],
+		"settings": [x["settings"] for x in settings],
+		"automation": _automation(app, names),
+		"reports": all_reports[:MAX_REPORTS_SUMMARY],
+		"report_count": len(all_reports),
+		"workflows": _workflows(names),
+		"tools": sorted(t for t, s in contributed.items() if s["app"] == app),
+		"parts": list(PARTS[1:]),
+		"note": _(
+			"This is the summary. Call again with part for the full detail: doctypes (every DocType, the "
+			"empty ones named), flow (each link with its label), workspaces (every shortcut and card link), "
+			"settings (the switches as set here), automation, reports (all of them), readme (the whole "
+			"README). approx_records are database estimates, enough to see which DocTypes are in use; "
+			"'empty' counts DocTypes with no records here. Read a DocType's fields with describe_doctype "
+			"before querying it; to teach a task, follow with how_to on the DocType."
+		),
+	}
 
 
 APP_MAP_TOOLS = {
@@ -569,12 +645,20 @@ APP_MAP_TOOLS = {
 			"record counts, submittable flag and status values, how they link into a document flow, its "
 			"workspaces (the screens users use), settings switches as set here, what runs automatically, "
 			"its reports, active workflows with their states, the developer's README and a guide to how "
-			"the app works."
+			"the app works. A compact summary by default; part returns one section in full."
 		),
 		"inputSchema": schema(
 			{
 				"app": {"type": "string", "description": "Installed app name, e.g. 'hrms'"},
 				"module": {"type": "string", "description": "With app: only this module (e.g. 'Stock')"},
+				"part": {
+					"type": "string",
+					"enum": list(PARTS),
+					"description": (
+						"With app: summary (default: DocTypes in use, flow, workspace and settings names, "
+						"automation, top reports, workflows, guide) or one part in full"
+					),
+				},
 			}
 		),
 	},

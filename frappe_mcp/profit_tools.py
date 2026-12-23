@@ -334,8 +334,7 @@ PROFIT_TOOLS = {
 			"stock ledger value that left the warehouse, the Delivery Note, the average valuation rate, a service's "
 			"last purchase rate for the same cost center, a product bundle), the profit and %; then the causes: "
 			"sold below cost, zero cost, a stock repost not finished, a return; trace_cost_with names the stock "
-			"movement behind a stock item's cost. Answer with the steps in the user's language, the causes "
-			"and the check_in_erpnext link."
+			"movement behind a stock item's cost."
 		),
 		"inputSchema": schema(
 			{"sales_invoice": {"type": "string", "description": "The Sales Invoice ID"}},

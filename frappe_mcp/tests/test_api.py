@@ -365,6 +365,19 @@ class TestMCPEndpoint(FrappeTestCase):
 		settings.allow_write = value
 		settings.save()
 
+	def test_tools_list_is_byte_stable(self):
+		# clients cache the prompt prefix the tool list starts: the same user must get the very same
+		# bytes on every call (sorted by name, nothing dynamic such as dates or counts in it)
+		first = _json(_rpc("tools/list"))["result"]
+		second = _json(_rpc("tools/list"))["result"]
+		self.assertEqual(json.dumps(first, sort_keys=False), json.dumps(second, sort_keys=False))
+		names = [t["name"] for t in first["tools"]]
+		self.assertEqual(names, sorted(names))
+		text = json.dumps(first["tools"])
+		self.assertNotIn(frappe.utils.today(), text)
+		self.assertNotRegex(text, r"\b20\d\d-\d\d-\d\d\b")
+		self.assertNotIn(frappe.local.site, text)
+
 	def test_descriptions_only_describe_the_tool(self):
 		# Connector directories reject tool descriptions that instruct the model or point to other
 		# tools; that guidance lives in the server instructions instead.

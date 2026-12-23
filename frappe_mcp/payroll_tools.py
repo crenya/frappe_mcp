@@ -287,8 +287,7 @@ PAYROLL_TOOLS = {
 			"payment days, formula, Additional Salary, income tax); gross - deductions = net; then the causes: "
 			"fewer payment days (and why: leave without pay, absence, joining or relieving date, unmarked days), "
 			"components not prorated, one-off additional salary, income tax, a draft slip older than later "
-			"attendance or leave. By slip, or by employee (default the user's own) and a date in the period. "
-			"Answer with the steps in the user's language, the causes and the check_in_erpnext link."
+			"attendance or leave. By slip, or by employee (default the user's own) and a date in the period."
 		),
 		"inputSchema": schema(
 			{

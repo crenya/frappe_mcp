@@ -544,10 +544,7 @@ VALUATION_TOOLS = {
 			"Reconciliation...) or an item_code (and warehouse) for its current valuation. Returns per ledger line "
 			"the stock before, what the entry added or took out, the valuation method, the purchase side (rate, "
 			"UOM conversion, charges booked for valuation, landed cost vouchers, invoice rate difference), the FIFO "
-			"batches used, the movements that built the stock before, and plain steps with the numbers. Answer "
-			"with those steps as a short calculation the user can follow, in their language, and give the "
-			"check_in_erpnext link (Stock Ledger report). Use it for any question about a stock rate or "
-			"valuation that differs from what the user expected; do not explain from general knowledge alone."
+			"batches used, the movements that built the stock before, and plain steps with the numbers, with a link to the Stock Ledger report."
 		),
 		"inputSchema": schema(
 			{

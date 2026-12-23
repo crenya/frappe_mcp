@@ -482,8 +482,7 @@ LEAVE_TOOLS = {
 			"balance, and the balance as HRMS computes it; then the causes: leave booked later in the period, "
 			"applications waiting for approval or approved but not submitted, expired carry-forward, earned leave "
 			"that accrues monthly, no allocation (or a draft one), leave without pay. Without employee, the session "
-			"user's own employee. Answer with the steps in the user's language, the causes and the check_in_erpnext "
-			"link."
+			"user's own employee."
 		),
 		"inputSchema": schema(
 			{

@@ -377,7 +377,7 @@ CANCEL_TOOLS = {
 			"roles have it), submitted documents made from it (cancel first, newest first), payments linked to an "
 			"invoice and the Accounts Settings unlink option, a closed Accounting Period, a Period Closing Voucher, "
 			"frozen accounts, an India e-Invoice older than 24 hours, stock that would go negative, an active "
-			"workflow. Answer with the causes in order and what to do for each, and the check_in_erpnext link."
+			"workflow."
 		),
 		"inputSchema": schema(
 			{

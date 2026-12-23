@@ -470,8 +470,7 @@ TAX_TOOLS = {
 			"with its charge type, rate, the amount it is computed on and the result, the item-wise split, items "
 			"with their own Item Tax Template rate, a price that includes the tax, the discount and rounding; with "
 			"India Compliance the place of supply vs the company GSTIN state (CGST + SGST or IGST), SEZ / export, "
-			"reverse charge, and a template that does not match. Answer with the steps as a short calculation in "
-			"the user's language, the causes, and the check_in_erpnext link."
+			"reverse charge, and a template that does not match."
 		),
 		"inputSchema": schema(
 			{

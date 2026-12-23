@@ -125,6 +125,19 @@
    "description": "Before a submit, cancel or delete, the assistant shows the user a Yes / No form in their AI app (for example Claude) with what will happen, and only goes ahead on Yes. Applies to apps that support forms (MCP 2026-07-28); others work as before."
   },
   {
+   "fieldname": "privacy_section",
+   "fieldtype": "Section Break",
+   "label": "Privacy"
+  },
+  {
+   "fieldname": "mask_personal_data",
+   "fieldtype": "Select",
+   "label": "Hide Personal Data from the AI",
+   "options": "Off\nWhen the client asks\nAlways",
+   "default": "When the client asks",
+   "description": "Names of customers, suppliers, leads, contacts and employees, emails, phone numbers, tax IDs, addresses and bank account numbers are replaced by codes (Customer~K7Q2MX) before a tool result reaches the AI model, and turned back into the real values when the AI uses them. When the client asks: only for apps that request it (the crenyaMCP app does, and shows the real names to the user). Always: for every app; apps that cannot turn the codes back show the codes to the user."
+  },
+  {
    "fieldname": "max_document_amount",
    "fieldtype": "Currency",
    "label": "Max Document Amount",
@@ -210,7 +223,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-16 10:00:00.000000",
- "modified": "2026-12-11 12:51:55.970559",
+ "modified": "2026-12-23 19:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",
@@ -240,6 +253,8 @@
   "blocked_methods",
   "seeded_blocked_methods",
   "seeded_write_blocked",
+  "privacy_section",
+  "mask_personal_data",
   "desk_chat_section",
   "desk_chat",
   "desk_chat_roles"

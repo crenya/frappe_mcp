@@ -14,7 +14,7 @@ from frappe import _
 from werkzeug.wrappers import Response
 
 import frappe_mcp
-from frappe_mcp import audit, confirm, playbooks
+from frappe_mcp import audit, confirm, masking, playbooks
 from frappe_mcp.guards import ToolError
 from frappe_mcp.oauth import www_authenticate_header
 from frappe_mcp.settings import get_settings
@@ -43,6 +43,9 @@ INTERNAL_ERROR = -32603
 SERVER_ERROR = -32000
 
 INSTRUCTIONS = (
+	"Values like Customer~K7Q2MX, Employee~..., Email~... are codes for personal data the site hides from "
+	"you: use them exactly as given, in your answers and in tool arguments (they are turned back into the "
+	"real values before a tool runs, and the user sees the real names); never guess the real value. "
 	"This connector works on the user's Frappe/ERPNext system as the signed-in user, limited by "
 	"their own permissions. Read tools look up, search, count, aggregate and report on records. "
 	"When an administrator has enabled writes, document tools can also create, update, submit, "
@@ -402,6 +405,12 @@ def _tools_call(settings, user, msg_id, params, stateless=False):
 	if not isinstance(arguments, dict):
 		return _error(msg_id, INVALID_PARAMS, _("arguments must be an object"))
 
+	# personal data hidden from the model: its codes become real values before the tool sees them
+	masked = masking.wanted(settings)
+	known = {}
+	if masked:
+		arguments = masking.unmask(arguments, known)
+
 	if confirm.applies(settings, name, params, stateless):
 		if "requestState" in params or "inputResponses" in params:
 			said = confirm.answer(params, user, name, arguments)
@@ -431,6 +440,10 @@ def _tools_call(settings, user, msg_id, params, stateless=False):
 		output = call_tool(name, arguments)
 		# extra MCP content blocks (images from read_attachment) travel next to the JSON text
 		extra = output.pop("_content", None) if isinstance(output, dict) else None
+		if masked:
+			masker = masking.Masker()
+			masker.seed(known)
+			output = masker.mask(json.loads(json.dumps(output, default=str)))
 		# round-trip so that structuredContent is guaranteed plain JSON
 		text = json.dumps(output, default=str, ensure_ascii=False)
 		structured = json.loads(text)
@@ -444,8 +457,18 @@ def _tools_call(settings, user, msg_id, params, stateless=False):
 		status, error = "Success", None
 	except ToolError as e:
 		error = str(e) or _("Tool error")
-		result = {"content": [{"type": "text", "text": error}], "isError": True}
+		shown = error
+		if masked:
+			masker = masking.Masker()
+			masker.seed(known)
+			shown = masker.scrub_text(error)
+		result = {"content": [{"type": "text", "text": shown}], "isError": True}
 		status = "Error"
+
+	if masked and masker.table:
+		masking.remember(masker.table)
+		# for the client to show real names to the user; not part of what the model reads
+		result["_meta"] = {masking.META_KEY: masker.table}
 
 	# write tools and run_action log every attempt themselves (audit.log_write): no second row,
 	# unless the call was refused before reaching the tool (e.g. a bad argument)

@@ -30,6 +30,7 @@ from frappe_mcp.compliance_status import COMPLIANCE_TOOLS
 from frappe_mcp.dashboard_tools import DASHBOARD_TOOLS
 from frappe_mcp.day_tools import DAY_TOOLS
 from frappe_mcp.docs_tools import DOCS_TOOLS
+from frappe_mcp.error_tools import ERROR_TOOLS
 from frappe_mcp.exchange_tools import EXCHANGE_TOOLS
 from frappe_mcp.explain_tools import EXPLAIN_TOOLS
 from frappe_mcp.gratuity_tools import GRATUITY_TOOLS
@@ -68,6 +69,7 @@ from frappe_mcp.metric_alerts import METRIC_TOOLS
 from frappe_mcp.payroll_tools import PAYROLL_TOOLS
 from frappe_mcp.people_tools import PEOPLE_TOOLS
 from frappe_mcp.playbooks import PLAYBOOK_TOOLS
+from frappe_mcp.profile_tools import PROFILE_TOOLS
 from frappe_mcp.profit_tools import PROFIT_TOOLS
 from frappe_mcp.receivable_tools import RECEIVABLE_TOOLS
 from frappe_mcp.report_delivery import DELIVERY_TOOLS
@@ -914,6 +916,8 @@ TOOLS.update(EXCHANGE_TOOLS)
 TOOLS.update(PEOPLE_TOOLS)
 TOOLS.update(SEARCH_TOOLS)
 TOOLS.update(SITE_TOOLS)
+TOOLS.update(PROFILE_TOOLS)
+TOOLS.update(ERROR_TOOLS)
 TOOLS.update(STOCK_TOOLS)
 TOOLS.update(ATTACHMENT_TOOLS)
 TOOLS.update(PLAYBOOK_TOOLS)

@@ -21,7 +21,10 @@ def _state(user, name):
 	if not name:
 		return {"on": False, "hour": None, "email": frappe.db.get_value("User", user, "email")}
 	d = frappe.db.get_value(
-		"MCP Digest", name, ["enabled", "send_at_hour", "recipients", "last_sent", "last_status"], as_dict=True
+		"MCP Digest",
+		name,
+		["enabled", "send_at_hour", "recipients", "last_sent", "last_status"],
+		as_dict=True,
 	)
 	return {
 		"on": bool(d.enabled),

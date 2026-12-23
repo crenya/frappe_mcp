@@ -303,6 +303,10 @@ scheduler_events = {
 		"frappe_mcp.metric_alerts.evaluate_all",
 		"frappe_mcp.report_delivery.send_due_reports",
 	],
+	# refills the error index after a deploy or a cache restart (a no-op when it is already built)
+	"hourly_long": [
+		"frappe_mcp.error_tools.warm_error_index",
+	],
 }
 
 # people see and change only their own metric alerts

@@ -117,6 +117,11 @@ class TestExplainError(FrappeTestCase):
 		again.assert_not_called()  # already in the cache
 		error_tools.clear_error_index()
 
+	def test_index_refilled_hourly(self):
+		self.assertIn(
+			"frappe_mcp.error_tools.warm_error_index", frappe.get_hooks("scheduler_events")["hourly_long"]
+		)
+
 	def test_unknown_message(self):
 		r = error_tools.explain_error("zzqx wobble frobnicator exploded unexpectedly")
 		self.assertEqual(r["matches"], [])

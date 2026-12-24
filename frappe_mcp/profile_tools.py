@@ -15,17 +15,17 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, today
+from frappe.utils import add_days, cint, flt, today
 
 from frappe_mcp.apps import _approx_rows, _readable_doctypes, _workflows
 from frappe_mcp.guards import has_admin_access, is_blocked
-from frappe_mcp.utils import jsonable, schema
+from frappe_mcp.utils import jsonable, schema, sql_function
 
 ACTIVITY_DAYS = 90
 MAX_ACTIVE = 40
 MAX_NAMING = 15
 MAX_REQUIRED = 60
-CACHE_PREFIX = "frappe_mcp:site_profile:"
+CACHE_PREFIX = "frappe_mcp:site_profile:v2:"
 CACHE_SECONDS = 6 * 3600
 # apps that bring a country's tax, e-invoicing or payroll rules
 COMPLIANCE_APPS = {
@@ -263,6 +263,123 @@ def _features_off(companies, readable_names):
 	return off
 
 
+NATURE_DAYS = 365
+MIN_INVOICES = 3
+
+
+def _invoice_habit(doctype, company):
+	"""How one kind of invoice is booked here: how many, how many carry tax, the usual tax template."""
+	since = [["docstatus", "=", 1], ["is_return", "=", 0], ["company", "=", company]]
+	since.append(["posting_date", ">=", add_days(today(), -NATURE_DAYS)])
+	rows = frappe.get_list(
+		doctype,
+		filters=since,
+		fields=[
+			"taxes_and_charges",
+			sql_function("count", "name", "invoices"),
+			sql_function("sum", "base_total_taxes_and_charges", "tax"),
+		],
+		group_by="taxes_and_charges",
+		limit_page_length=0,
+	)
+	total = sum(cint(r.invoices) for r in rows)
+	if not total:
+		return None
+	taxed = frappe.get_list(
+		doctype,
+		filters=[*since, ["base_total_taxes_and_charges", "!=", 0]],
+		fields=[sql_function("count", "name", "invoices")],
+	)
+	named = [r for r in rows if r.taxes_and_charges]
+	usual = max(named, key=lambda r: cint(r.invoices)).taxes_and_charges if named else None
+	return {
+		"invoices": total,
+		"with_tax": cint(taxed[0].invoices) if taxed else 0,
+		"usual_tax_template": usual,
+	}
+
+
+def _tax_sentence(kind, habit):
+	n, taxed = habit["invoices"], habit["with_tax"]
+	if n < MIN_INVOICES:
+		return None
+	usual = _(" (usually {0})").format(habit["usual_tax_template"]) if habit["usual_tax_template"] else ""
+	if not taxed:
+		return _(
+			"{0}: none of the last {1} carry tax; book new ones without tax unless the bill shows it."
+		).format(kind, n)
+	if taxed >= 0.9 * n and kind == _("Supplier bills"):
+		return _(
+			"{0}: {1} of the last {2} carry tax{3}; an unregistered supplier's bill has none, so follow that "
+			"supplier's last bill."
+		).format(kind, taxed, n, usual)
+	if taxed >= 0.9 * n:
+		return _("{0}: {1} of the last {2} carry tax{3}; add it without asking.").format(
+			kind, taxed, n, usual
+		)
+	return _(
+		"{0}: {1} of the last {2} carry tax{3}; it depends on the party, so follow their last invoice."
+	).format(kind, taxed, n, usual)
+
+
+def _nature(companies, readable_names):
+	"""What each company does and how it books, learned from its last year, so nobody has to be asked."""
+	out = []
+	default = frappe.defaults.get_user_default("Company")
+	for c in sorted(companies, key=lambda c: c.name != default)[:5]:
+		meta = frappe.get_meta("Company")
+		registered = any(
+			meta.has_field(f) and frappe.db.get_value("Company", c.name, f) for f in ("gstin", "tax_id")
+		)
+		entry = {"company": c.name, "registered_for_tax": registered}
+		lines = [
+			_("Registered for tax (a tax number is set).")
+			if registered
+			else _("No tax number is set on the company: probably not registered for tax.")
+		]
+		for doctype, key, kind in (
+			("Sales Invoice", "sales", _("Sales invoices")),
+			("Purchase Invoice", "purchases", _("Supplier bills")),
+		):
+			habit = _invoice_habit(doctype, c.name) if doctype in readable_names else None
+			if habit:
+				entry[key] = habit
+				lines.append(_tax_sentence(kind, habit))
+		if "Sales Invoice" in readable_names and "Item" in readable_names:
+			entry["sells"] = _sells(c.name)
+			if entry["sells"]:
+				lines.append(_("Sells mostly: {0}.").format(", ".join(entry["sells"])))
+		entry["in_short"] = [line for line in lines if line]
+		out.append(entry)
+	return out
+
+
+def _sells(company):
+	"""The item groups that bring the most sales, largest first."""
+	invoices = frappe.get_list(
+		"Sales Invoice",
+		filters={
+			"docstatus": 1,
+			"company": company,
+			"posting_date": [">=", add_days(today(), -NATURE_DAYS)],
+		},
+		pluck="name",
+		order_by="posting_date desc",
+		limit_page_length=500,
+	)
+	if not invoices:
+		return []
+	rows = frappe.get_all(
+		"Sales Invoice Item",
+		filters={"parent": ["in", invoices], "parenttype": "Sales Invoice"},
+		fields=["item_group", sql_function("sum", "base_net_amount", "amount")],
+		group_by="item_group",
+		limit_page_length=0,
+	)
+	rows.sort(key=lambda r: -flt(r.amount))
+	return [r.item_group for r in rows if r.item_group and flt(r.amount) > 0][:3]
+
+
 def site_profile():
 	key = _cache_key()
 	cached = frappe.cache.get_value(key, expires=True)
@@ -283,6 +400,7 @@ def site_profile():
 			"companies": companies,
 			"apps": installed,
 			"compliance_apps": {a: COMPLIANCE_APPS[a] for a in installed if a in COMPLIANCE_APPS},
+			"business": _nature(companies, readable_names),
 			"in_use": active,
 			"customisation": _customisation(in_use, readable_names),
 			"workflows": _workflows(in_use),
@@ -290,6 +408,7 @@ def site_profile():
 			"settings": switches_on,
 			"not_set_up": switches_off + _features_off(companies, readable_names),
 			"note": _(
+				"business says how each company books, from its last year: follow it instead of asking. "
 				"in_use counts submitted documents changed in the last {0} days, busiest first; DocTypes "
 				"not listed are not used here. required_fields_not_standard are fields this site makes "
 				"mandatory (custom ones or standard ones made required): ask for them before creating. "
@@ -307,7 +426,8 @@ PROFILE_TOOLS = {
 		"annotations": {"readOnlyHint": True, "openWorldHint": False},
 		"title": "Site Profile",
 		"description": (
-			"How this business runs on this site: companies, countries and currencies; installed and "
+			"How this business runs on this site: companies, countries and currencies; whether each is registered "
+			"for tax, how its invoices and bills are taxed and what it sells (last year); installed and "
 			"compliance apps; which transactions are used and how much (last 90 days); the site's "
 			"customisation of them (custom fields, fields made mandatory here, custom DocTypes, client and "
 			"server scripts); active workflows; naming series; settings that change how documents behave; "

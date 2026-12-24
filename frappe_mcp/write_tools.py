@@ -12,6 +12,7 @@ import copy
 
 import frappe
 from frappe import _
+from frappe.utils import cstr, flt
 
 from frappe_mcp import audit, safety
 from frappe_mcp.guards import (
@@ -49,6 +50,14 @@ FORBIDDEN_KEYS = {
 NESTED_SET_FIELDS = {"lft", "rgt", "old_parent"}
 
 
+# bookkeeping of a child row, present when a row is copied from a document that was read
+ROW_KEYS = FORBIDDEN_KEYS | {"modified"}
+
+
+class ReadOnlyField(ToolError):
+	"""A field Frappe or an app fills itself."""
+
+
 # ---------------------------------------------------------------- values
 
 
@@ -76,14 +85,15 @@ def _field(meta, key, permlevels, submitted):
 	if permlevels is not None and (df.permlevel or 0) not in permlevels:
 		raise ToolError(_("Field {0} in {1} is not available").format(key, meta.name))
 	if df.read_only:
-		raise ToolError(_("Field {0} in {1} is read-only").format(key, meta.name))
+		raise ReadOnlyField(_("Field {0} in {1} is read-only").format(key, meta.name))
 	if submitted and not df.allow_on_submit:
 		raise ToolError(_("Field {0} in {1} cannot be changed after submission").format(key, meta.name))
 	return df
 
 
-def _clean_rows(df, rows, permlevels, submitted, existing_rows):
-	"""Validate child rows for table field `df`. `existing_rows`: row names of this table on this document."""
+def _clean_rows(df, rows, permlevels, submitted, existing_rows, dropped):
+	"""Validate child rows for table field `df`. `existing_rows`: row names of this table on this document.
+	Read-only fields are left out and noted in `dropped` (see _clean_values)."""
 	if not isinstance(rows, list):
 		raise ToolError(_("{0} must be a list of row objects").format(df.fieldname))
 	if not df.options or is_blocked(df.options):
@@ -92,7 +102,7 @@ def _clean_rows(df, rows, permlevels, submitted, existing_rows):
 	child_meta = frappe.get_meta(df.options)
 	out = []
 	seen = set()
-	for row in rows:
+	for idx, row in enumerate(rows):
 		if not isinstance(row, dict):
 			raise ToolError(_("Each row of {0} must be an object").format(df.fieldname))
 		clean = {}
@@ -113,7 +123,13 @@ def _clean_rows(df, rows, permlevels, submitted, existing_rows):
 					)
 				clean["name"] = value
 				continue
-			child_df = _field(child_meta, key, permlevels, submitted)
+			if key in ROW_KEYS:
+				continue
+			try:
+				child_df = _field(child_meta, key, permlevels, submitted)
+			except ReadOnlyField:
+				dropped.append({"table": df.fieldname, "row": idx + 1, "field": key, "asked": value})
+				continue
 			if child_df.fieldtype in TABLE_FIELDTYPES:
 				raise ToolError(_("Nested tables are not supported ({0})").format(key))
 			clean[key] = value
@@ -121,18 +137,24 @@ def _clean_rows(df, rows, permlevels, submitted, existing_rows):
 	return out
 
 
-def _clean_values(meta, values, *, doc=None, submitted=False):
+def _clean_values(meta, values, *, doc=None, submitted=False, dropped=None):
 	"""Validate `values` for a new document (`doc` None) or an existing one; return a cleaned copy.
 
 	Table values are lists of row dicts validated against the child meta. `modified` is accepted for
 	updates only so that Frappe's timestamp check can refuse a stale write.
+
+	A read-only field (an item's gst_treatment, a row's amount) is filled by ERPNext itself, so it does not
+	refuse the whole document: it is left out and added to `dropped`, for _not_set to report. Values that
+	hold nothing else are refused, since then nothing asked for would happen.
 	"""
+	dropped = [] if dropped is None else dropped
 	if values is None:
 		return {}
 	if not isinstance(values, dict):
 		raise ToolError(_("values must be an object of field values"))
 	permlevels = _writable_permlevels(meta)
 	out = {}
+	refused = None
 	for key, value in values.items():
 		if key == "doctype" and value == meta.name:
 			continue
@@ -146,13 +168,52 @@ def _clean_values(meta, values, *, doc=None, submitted=False):
 				raise ToolError(_("name must be a non-empty string"))
 			out[key] = value
 			continue
-		df = _field(meta, key, permlevels, submitted)
+		try:
+			df = _field(meta, key, permlevels, submitted)
+		except ReadOnlyField as e:
+			refused = refused or e
+			dropped.append({"field": key, "asked": value})
+			continue
 		if df.fieldtype in TABLE_FIELDTYPES:
 			existing = {row.name for row in doc.get(key) or []} if doc is not None else set()
-			out[key] = _clean_rows(df, value, permlevels, submitted, existing)
+			out[key] = _clean_rows(df, value, permlevels, submitted, existing, dropped)
 		else:
 			out[key] = value
+	if refused and not set(out) - {"modified", "name"}:
+		raise refused
 	return out
+
+
+def _not_set(doc, dropped):
+	"""The left-out read-only fields whose value on the saved document is not what was asked for."""
+	out = []
+	for d in dropped:
+		target = doc
+		if d.get("table"):
+			rows = doc.get(d["table"]) or []
+			target = rows[d["row"] - 1] if d["row"] <= len(rows) else None
+		now = target.get(d["field"]) if target is not None else None
+		asked = d["asked"]
+		same = flt(now) == flt(asked) if isinstance(asked, int | float) else cstr(now) == cstr(asked)
+		if not same:
+			out.append({**d, "is": now})
+	return out
+
+
+def _with_notes(result, doc, dropped):
+	"""The result plus what the caller should know before going on."""
+	notes = _not_set(doc, dropped)
+	if notes:
+		result["not_set"] = jsonable(notes)
+		result["not_set_note"] = _(
+			"These fields are read-only: ERPNext filled them itself. The document is saved; do not send them again."
+		)
+	from frappe_mcp.settlement import settlement_note
+
+	note = settlement_note(doc)
+	if note:
+		result["settlement"] = note
+	return result
 
 
 def _apply(doc, values, mode="replace"):
@@ -324,13 +385,14 @@ def create_document(*, doctype, values):
 	def work():
 		meta = _check_doctype(doctype, "create")
 		_not_single(meta)
-		clean = _clean_values(meta, values)
+		dropped = []
+		clean = _clean_values(meta, values, dropped=dropped)
 		doc = frappe.new_doc(meta.name)
 		_apply(doc, clean)
 		check_document_references(meta, doc)
 		doc.insert()
 		safety.tag(doc)
-		return doc, "Created", _result(doc)
+		return doc, "Created", _with_notes(_result(doc), doc, dropped)
 
 	return _run("create_document", {"doctype": doctype, "values": values}, work)
 
@@ -346,13 +408,18 @@ def update_document(*, doctype, name, values, child_tables_mode="replace"):
 			raise ToolError(
 				_("{0} {1} is cancelled and cannot be changed; use amend_document").format(meta.name, name)
 			)
-		clean = _clean_values(meta, values, doc=doc, submitted=doc.docstatus == 1)
+		dropped = []
+		clean = _clean_values(meta, values, doc=doc, submitted=doc.docstatus == 1, dropped=dropped)
 		if not clean:
 			raise ToolError(_("values must contain at least one field to change"))
 		_apply(doc, clean, child_tables_mode)
 		check_document_references(meta, doc)
 		doc.save()
-		return doc, "Updated", _result(doc)
+		return (
+			doc,
+			"Updated",
+			_with_notes(_result(doc), doc, dropped if child_tables_mode == "replace" else []),
+		)
 
 	args = {"doctype": doctype, "name": name, "values": values, "child_tables_mode": child_tables_mode}
 	return _run("update_document", args, work)
@@ -366,7 +433,7 @@ def submit_document(*, doctype, name):
 		if doc.docstatus != 0:
 			raise ToolError(_("Only draft documents can be submitted"))
 		doc.submit()
-		return doc, "Submitted", _result(doc)
+		return doc, "Submitted", _with_notes(_result(doc), doc, [])
 
 	return _run("submit_document", {"doctype": doctype, "name": name}, work)
 
@@ -392,7 +459,8 @@ def amend_document(*, doctype, name, values=None):
 		original = _load(meta, name, "amend")
 		if original.docstatus != 2:
 			raise ToolError(_("Only cancelled documents can be amended"))
-		clean = _clean_values(meta, values)
+		dropped = []
+		clean = _clean_values(meta, values, dropped=dropped)
 		clean.pop("name", None)
 		doc = frappe.copy_doc(original)
 		doc.amended_from = original.name
@@ -403,7 +471,7 @@ def amend_document(*, doctype, name, values=None):
 		check_document_references(meta, doc)
 		doc.insert()
 		safety.tag(doc)
-		return doc, "Amended", _result(doc)
+		return doc, "Amended", _with_notes(_result(doc), doc, dropped)
 
 	return _run("amend_document", {"doctype": doctype, "name": name, "values": values}, work)
 

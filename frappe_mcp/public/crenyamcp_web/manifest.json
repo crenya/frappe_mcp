@@ -1,6 +1,6 @@
 {
   "node_modules/@anthropic-ai/sdk/internal/node.browser.mjs": {
-    "file": "node.browser-Doy9OlZ0.js",
+    "file": "node.browser-MwTun8_P.js",
     "name": "node.browser",
     "src": "node_modules/@anthropic-ai/sdk/internal/node.browser.mjs",
     "isDynamicEntry": true,
@@ -9,7 +9,7 @@
     ]
   },
   "node_modules/@anthropic-ai/sdk/tools/agent-toolset/node.browser.mjs": {
-    "file": "node.browser-KRx3fPl3.js",
+    "file": "node.browser-0clzPNTx.js",
     "name": "node.browser",
     "src": "node_modules/@anthropic-ai/sdk/tools/agent-toolset/node.browser.mjs",
     "isDynamicEntry": true,
@@ -18,7 +18,7 @@
     ]
   },
   "node_modules/@tauri-apps/plugin-deep-link/dist-js/index.js": {
-    "file": "dist-js-yEHJRu5X.js",
+    "file": "dist-js-BKy5QkFe.js",
     "name": "dist-js",
     "src": "node_modules/@tauri-apps/plugin-deep-link/dist-js/index.js",
     "isDynamicEntry": true,
@@ -27,7 +27,7 @@
     ]
   },
   "node_modules/canvg/lib/index.es.js": {
-    "file": "index.es-D-UKXaNU.js",
+    "file": "index.es-B4hANdiD.js",
     "name": "index.es",
     "src": "node_modules/canvg/lib/index.es.js",
     "isDynamicEntry": true,
@@ -37,13 +37,13 @@
     ]
   },
   "node_modules/docx/dist/index.mjs": {
-    "file": "dist-BGtMx5zb.js",
+    "file": "dist-CMvfBI6O.js",
     "name": "dist",
     "src": "node_modules/docx/dist/index.mjs",
     "isDynamicEntry": true
   },
   "node_modules/html2canvas/dist/html2canvas.js": {
-    "file": "html2canvas-6rXk-jEx.js",
+    "file": "html2canvas-CMkzaAOo.js",
     "name": "html2canvas",
     "src": "node_modules/html2canvas/dist/html2canvas.js",
     "isDynamicEntry": true,
@@ -52,13 +52,13 @@
     ]
   },
   "node_modules/jspdf-autotable/dist/jspdf.plugin.autotable.mjs": {
-    "file": "jspdf.plugin.autotable-2eOJeXl-.js",
+    "file": "jspdf.plugin.autotable-Bg-pM_v2.js",
     "name": "jspdf.plugin.autotable",
     "src": "node_modules/jspdf-autotable/dist/jspdf.plugin.autotable.mjs",
     "isDynamicEntry": true
   },
   "node_modules/jspdf/dist/jspdf.es.min.js": {
-    "file": "jspdf.es.min-C0qkBbDp.js",
+    "file": "jspdf.es.min-5ubXx2lZ.js",
     "name": "jspdf.es.min",
     "src": "node_modules/jspdf/dist/jspdf.es.min.js",
     "isDynamicEntry": true,
@@ -67,12 +67,18 @@
     ],
     "dynamicImports": [
       "node_modules/html2canvas/dist/html2canvas.js",
-      "src/web/main.tsx",
+      "node_modules/jspdf/node_modules/dompurify/dist/purify.es.mjs",
       "node_modules/canvg/lib/index.es.js"
     ]
   },
+  "node_modules/jspdf/node_modules/dompurify/dist/purify.es.mjs": {
+    "file": "purify.es-CmEH_P0V.js",
+    "name": "purify.es",
+    "src": "node_modules/jspdf/node_modules/dompurify/dist/purify.es.mjs",
+    "isDynamicEntry": true
+  },
   "node_modules/pdfjs-dist/build/pdf.mjs": {
-    "file": "pdf-ChPZ-4aa.js",
+    "file": "pdf-i3vkFr9h.js",
     "name": "pdf",
     "src": "node_modules/pdfjs-dist/build/pdf.mjs",
     "isDynamicEntry": true
@@ -125,7 +131,7 @@
     "src": "src/assets/fonts/NotoSansMalayalam-malayalam.woff2"
   },
   "src/lib/pdf.ts": {
-    "file": "pdf-DnInpj46.js",
+    "file": "pdf-sU9fMqDS.js",
     "name": "pdf",
     "src": "src/lib/pdf.ts",
     "isDynamicEntry": true,
@@ -138,7 +144,7 @@
     ]
   },
   "src/web/main.tsx": {
-    "file": "main-B0HO5Srq.js",
+    "file": "main-BKLvX0Oz.js",
     "name": "main",
     "src": "src/web/main.tsx",
     "isEntry": true,

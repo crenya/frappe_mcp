@@ -1,0 +1,6 @@
+import{r}from"./main-BKLvX0Oz.js";var t=30,n=5,e=1400,i=40;async function a(){let t=await r(()=>import(`./pdf-i3vkFr9h.js`),[]),n=await r(()=>import(`./pdf.worker.min-CIMDPWVE.js`),[]);return t.GlobalWorkerOptions.workerSrc=n.default,t}async function o(r){let o=await(await a()).getDocument({data:new Uint8Array(await r.arrayBuffer())}).promise,s=Math.min(o.numPages,t),c=[];for(let r=1;r<=s;r++){let t=(await(await o.getPage(r)).getTextContent()).items.map(r=>`str`in r?r.str+(r.hasEOL?`
+`:` `):``).join(``).trim();c.push(t)}let l=o.numPages>s?` (first ${s} of ${o.numPages} pages)`:``;if(c.join(``).length>=i){let t=c.map((r,t)=>`--- page ${t+1} ---
+${r}`).join(`
+
+`);return[{type:`text`,text:`Attached PDF "${r.name}"${l}, its text:
+${t}`}]}let u=[{type:`text`,text:`Attached PDF "${r.name}" is a scan; its pages follow as images${o.numPages>n?` (first ${n} of ${o.numPages})`:``}.`}];for(let r=1;r<=Math.min(o.numPages,n);r++){let t=await o.getPage(r),n=t.getViewport({scale:1}),i=t.getViewport({scale:e/n.width}),a=document.createElement(`canvas`);a.width=Math.round(i.width),a.height=Math.round(i.height),await t.render({canvasContext:a.getContext(`2d`),viewport:i}).promise;let s=a.toDataURL(`image/jpeg`,.85).split(`,`)[1];u.push({type:`image`,source:{type:`base64`,media_type:`image/jpeg`,data:s}})}return u}export{o as pdfToBlocks};

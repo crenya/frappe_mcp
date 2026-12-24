@@ -31,10 +31,29 @@ MAX_LINES = 500
 
 
 def _bank_account(account, company=None):
-	"""A ledger account of type Bank or Cash that the user may read."""
+	"""A ledger account of type Bank or Cash that the user may read; without one, the company's only bank
+	account, else its default one."""
 	check_doctype("Account")
 	if not account:
-		raise ToolError(_("Pass account: the bank's ledger account, e.g. '1201 - Axis Bank - CF'"))
+		company = company or _company_for(None)
+		banks = frappe.get_list(
+			"Account",
+			filters={"account_type": "Bank", "is_group": 0, "disabled": 0, "company": company},
+			pluck="name",
+			limit_page_length=20,
+		)
+		default = frappe.get_cached_value("Company", company, "default_bank_account")
+		account = banks[0] if len(banks) == 1 else default if default in banks else None
+		if not account:
+			raise ToolError(
+				_("Pass account: which of these bank accounts of {0} is the statement of? {1}").format(
+					company, ", ".join(banks)
+				)
+				if banks
+				else _(
+					"{0} has no ledger account of type Bank. Pass account: the ledger account to use"
+				).format(company)
+			)
 	if not frappe.db.exists("Account", account):
 		match = frappe.get_list(
 			"Account",
@@ -311,7 +330,7 @@ def bank_reconciliation(
 		end = max([to_date, *[line["date"] for line in lines]])
 		book = _entries(account, add_days(start, -MATCH_DAYS), add_days(end, MATCH_DAYS), False)
 		matched, missing, extra = _match(lines, book)
-		plan = plan_lines(missing, account, company)
+		plan = plan_lines(missing, account, company, {m["payment_entry"] for m in matched})
 		result = {
 			"account": account,
 			"company": company,
@@ -319,6 +338,7 @@ def bank_reconciliation(
 			"statement_lines_not_in_books": plan["lines"],
 			"parties": plan["parties"],
 			"steps": plan["steps"],
+			"expense_accounts": plan["expense_accounts"],
 			"book_entries_not_on_statement": [e for e in extra if start <= e["posting_date"] <= end],
 			"book_balance_on_last_line": _book_balance(account, end),
 			"basis": _ledger_basis(account, company, start, end),
@@ -332,11 +352,17 @@ def bank_reconciliation(
 			result["statement_opening"] = flt(statement_opening, 2)
 			result["book_balance_before_first_line"] = _book_balance(account, add_days(start, -1))
 		result["next"] = _(
-			"Each line not in the books carries its step, explained in steps: follow it. Money to a supplier needs its Purchase "
-			"Invoice and money from a customer its Sales Invoice before the Payment Entry, which refers to it. "
-			"Show one table (line, who, what will be booked), ask all open questions together, and post after the "
-			"user agrees. Then call action clear with the matched entries and their clearance_date."
+			"Each line not in the books carries its step, explained in steps, and mostly what will be booked "
+			"(will_book, ledger): nothing more needs to be looked up. Show one table (line, who, what will be "
+			"booked), with the open questions together, each with your suggestion. When the user agrees, or has "
+			"already told you to book them, call book_bank_lines once with all the statement lines and what the "
+			"user said about them; it makes the documents, links them and sets the clearance dates."
 		)
+		if get_settings().write_mode == "Drafts Only":
+			result["drafts_only"] = _(
+				"This site lets the assistant make drafts only: book_bank_lines makes the drafts, and the user submits "
+				"them in ERPNext, the new bills first. A new bill's payment is made after that."
+			)
 		return jsonable(result)
 
 	if action == "clear":
@@ -638,7 +664,7 @@ BANK_TOOLS = {
 				"action": {"type": "string", "enum": ["entries", "match", "clear"]},
 				"account": {
 					"type": "string",
-					"description": "Bank or cash ledger account (name or part of it)",
+					"description": "Bank or cash ledger account (name or part of it); left out, the company's only or default bank account",
 				},
 				"company": {"type": "string"},
 				"from_date": {"type": "string", "description": "YYYY-MM-DD; default 30 days before to_date"},

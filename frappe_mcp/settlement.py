@@ -14,7 +14,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt
+from frappe.utils import add_days, cint, date_diff, flt, getdate
 
 INVOICES = {
 	"Supplier": ("Purchase Invoice", "supplier"),
@@ -24,6 +24,7 @@ MAX_PARTIES = 20_000
 MAX_INVOICES = 10
 SHOWN_INVOICES = 5
 BOOKED_DAYS = 45
+DRAFT_DAYS = 5
 HISTORY_DAYS = 400
 HISTORY_ROWS = 3000
 MIN_NAME = 5
@@ -35,6 +36,11 @@ CHANNELS = {
 	"NEFT", "RTGS", "IMPS", "UPI", "INB", "MOB", "POS", "ATM", "ACH", "ECS", "NACH", "CHQ", "CHEQUE", "TRANSFER", "TRF",
 	"PAYMENT", "PAID", "FROM", "TO", "BY", "BANK", "BRANCH", "INDIA", "REF", "TXN", "IFT", "TPFT", "P2A", "P2M", "CR", "DR",
 }  # fmt: skip
+
+
+# words of a line that is the bank's own charge
+CHARGES = {"CHARGE", "CHARGES", "CHRG", "CHRGS", "CHGS", "CHG", "FEE", "FEES", "COMMISSION"}
+MAX_ACCOUNTS = 60
 
 
 def _words(text):
@@ -150,11 +156,21 @@ def _last_bill(party, company):
 	return {**last[0], "items": items}
 
 
-def _booked(line, party, company):
+def _still_this_line(vouchers, line, taken):
+	"""Without the vouchers another line has, or that were cleared with another bank line; nearest date first."""
+	left = [
+		v
+		for v in vouchers
+		if v.name not in taken and (not v.clearance_date or getdate(v.clearance_date) == line["date"])
+	]
+	return sorted(left, key=lambda v: abs(date_diff(v.posting_date, line["date"])))
+
+
+def _booked(line, party, company, taken=()):
 	"""Payments of the same party and amount near the date: the line may already be in the books."""
 	if not frappe.has_permission("Payment Entry", "read"):
 		return []
-	return frappe.get_list(
+	rows = frappe.get_list(
 		"Payment Entry",
 		filters=[
 			["party_type", "=", party["party_type"]],
@@ -167,10 +183,70 @@ def _booked(line, party, company):
 			["posting_date", ">=", add_days(line["date"], -BOOKED_DAYS)],
 			["posting_date", "<=", add_days(line["date"], BOOKED_DAYS)],
 		],
-		fields=["name", "posting_date", "docstatus", "unallocated_amount", "reference_no"],
+		fields=["name", "posting_date", "docstatus", "unallocated_amount", "reference_no", "clearance_date"],
 		order_by="posting_date asc",
-		limit_page_length=5,
+		limit_page_length=20,
 	)
+	return _still_this_line([v.update({"doctype": "Payment Entry"}) for v in rows], line, taken)
+
+
+def _on_account(line, account, party, taken=()):
+	"""Drafts, or vouchers cleared on the line's own date, that move this amount on the bank account. The
+	uncleared submitted ones are paired with the statement before this. With a party, only its journals."""
+	amount, out = abs(line["amount"]), []
+	near = [
+		["posting_date", ">=", add_days(line["date"], -DRAFT_DAYS)],
+		["posting_date", "<=", add_days(line["date"], DRAFT_DAYS)],
+		["docstatus", "<", 2],
+	]
+	if frappe.has_permission("Journal Entry", "read"):
+		side = "debit_in_account_currency" if line["amount"] > 0 else "credit_in_account_currency"
+		rows = frappe.get_all(
+			"Journal Entry Account",
+			filters=[
+				["parenttype", "=", "Journal Entry"],
+				["account", "=", account],
+				["docstatus", "<", 2],
+				[side, ">", amount - 0.005],
+				[side, "<", amount + 0.005],
+			],
+			pluck="parent",
+			limit_page_length=0,
+		)
+		if rows and party:
+			rows = frappe.get_all(
+				"Journal Entry Account",
+				filters={"parent": ["in", rows], "party_type": party["party_type"], "party": party["party"]},
+				pluck="parent",
+				limit_page_length=0,
+			)
+		if rows:
+			out += [
+				v.update({"doctype": "Journal Entry", "reference_no": v.cheque_no})
+				for v in frappe.get_list(
+					"Journal Entry",
+					filters=[["name", "in", list(set(rows))], *near],
+					fields=["name", "posting_date", "docstatus", "cheque_no", "clearance_date"],
+					limit_page_length=20,
+				)
+			]
+	if not party and frappe.has_permission("Payment Entry", "read"):
+		field, paid = ("paid_to", "received_amount") if line["amount"] > 0 else ("paid_from", "paid_amount")
+		out += [
+			v.update({"doctype": "Payment Entry"})
+			for v in frappe.get_list(
+				"Payment Entry",
+				filters=[
+					[field, "=", account],
+					[paid, ">", amount - 0.005],
+					[paid, "<", amount + 0.005],
+					*near,
+				],
+				fields=["name", "posting_date", "docstatus", "reference_no", "clearance_date"],
+				limit_page_length=20,
+			)
+		]
+	return _still_this_line([v for v in out if v.docstatus == 0 or v.clearance_date], line, taken)
 
 
 def _signature(text):
@@ -230,26 +306,27 @@ def _before(line, words, history):
 
 
 STEPS = {
-	"already_booked": "voucher already books this payment: do not book it again.",
+	"already_booked": "voucher already books this payment: do not book it again (a draft only needs submitting).",
 	"already_paid_needs_invoice": (
 		"voucher books this payment but settles no invoice. Do not book it again: find the invoice, or make it "
 		"like the party's last_bill, and allocate the voucher to it."
 	),
-	"pay_invoice": (
-		"It settles the invoice named: make the Payment Entry from that invoice with make_document (it fills the "
-		"reference, payment terms and accounts), with values for the bank account, date and bank reference."
-	),
-	"submit_then_pay": "The invoice named is a draft of this amount: submit it, then pay it.",
+	"pay_invoice": "It settles the invoice named: a Payment Entry against it.",
+	"submit_then_pay": "The invoice named is a draft of this amount: it is submitted, then paid.",
 	"choose_invoices": (
 		"No open invoice is exactly this amount (see the party's open_invoices). Suggest the oldest first, as a "
 		"payment on account, or a missing invoice, and let the user confirm."
 	),
 	"bill_missing": (
-		"No open Purchase Invoice: the bill is missing from the books. Make and submit the Purchase Invoice first, "
-		"booked like the party's last_bill, then the Payment Entry from it with make_document. Book the payment alone only if the "
-		"user says it is an advance."
+		"The bill is missing from the books: the party's open bills, if any (open_invoices), come to less than was "
+		"paid. Say so, and ask only for the bill number and what was bought. The Purchase Invoice comes first, "
+		"then the payment against it. A payment alone only if the user says it is an advance."
 	),
-	"invoice_missing": "No open Sales Invoice: ask whether one is missing or this is an advance.",
+	"bank_charge": "The bank's own charge: a Journal Entry to the ledger named. Do not ask, only say which.",
+	"invoice_missing": (
+		"The customer's open Sales Invoices, if any (open_invoices), come to less than was received: ask whether one "
+		"is missing or this is an advance."
+	),
 	"refund_or_other": "Money went the unusual way for this party: a refund or a return? Ask.",
 	"employee": "Paid to an employee: look for the open salary, advance or expense claim, else ask.",
 	"same_as_before": "Booked before as the voucher named: propose the same accounts.",
@@ -257,39 +334,123 @@ STEPS = {
 }
 
 
+def _voucher(v):
+	return {"voucher_type": v.doctype, "voucher": v.name, **({"draft": True} if v.docstatus == 0 else {})}
+
+
 def _step(line, party, invoices, booked):
 	"""{step, invoice or voucher}: what an accountant would do next with this line."""
 	amount = abs(line["amount"])
+	exact = [i for i in invoices if abs(i["outstanding"] - amount) < 0.005]
 	if booked:
 		loose = flt(booked[0].unallocated_amount) > 0.005 and booked[0].docstatus == 1
+		bill = next((i["name"] for i in exact if not i["draft"]), None) if loose else None
 		return {
 			"step": "already_paid_needs_invoice" if loose else "already_booked",
-			"voucher": booked[0].name,
+			**_voucher(booked[0]),
+			**({"invoice": bill} if bill else {}),
 		}
-	exact = [i for i in invoices if abs(i["outstanding"] - amount) < 0.005]
 	if exact:
 		inv = min(exact, key=lambda i: (i["draft"], abs(date_diff(i["posting_date"], line["date"]))))
 		return {"step": "submit_then_pay" if inv["draft"] else "pay_invoice", "invoice": inv["name"]}
-	if invoices:
+	if sum(i["outstanding"] for i in invoices) > amount:
 		return {"step": "choose_invoices"}
 	return {"step": "bill_missing" if party["party_type"] == "Supplier" else "invoice_missing"}
 
 
-def plan_lines(lines, account, company):
-	"""What is known about each unmatched statement line and its next step. Changes nothing.
+def _expense_accounts(company):
+	"""The company's expense ledgers a bill or a charge may go to (not stock or depreciation ones)."""
+	if not frappe.has_permission("Account", "read"):
+		return []
+	rows = frappe.get_list(
+		"Account",
+		filters={"company": company, "root_type": "Expense", "is_group": 0, "disabled": 0},
+		fields=["name", "account_name", "account_type"],
+		order_by="name asc",
+		limit_page_length=500,
+	)
+	return [
+		r for r in rows if (r.account_type or "") in ("", "Expense Account", "Indirect Expense", "Chargeable")
+	]
+
+
+def _suggest(accounts, *wanted):
+	"""The first account whose name holds the words of the first wanted phrase that any account has."""
+	for phrase in wanted:
+		for row in accounts:
+			if all(w in (row.account_name or "").lower() for w in phrase.split()):
+				return row.name
+	return None
+
+
+def _bank_ref(text):
+	"""The transaction number in a narration: its longest piece with digits, else its words."""
+	numbers = [w for w in re.findall(r"[A-Za-z0-9]+", text) if sum(c.isdigit() for c in w) >= 4]
+	return (max(numbers, key=len) if numbers else text.strip())[:140]
+
+
+def _tax_expected(supplier, last_bill):
+	"""True when this supplier's bills carry tax: the last one did, or it is a registered dealer."""
+	if last_bill:
+		return bool(flt(last_bill["total_taxes_and_charges"]))
+	meta = frappe.get_meta("Supplier")
+	fields = [f for f in ("tax_id", "gstin", "gst_category") if meta.has_field(f)]
+	row = frappe.db.get_value("Supplier", supplier, fields, as_dict=True) if fields else None
+	if not row:
+		return False
+	if row.get("gst_category"):
+		return row.gst_category not in ("Unregistered", "Registered Composition")
+	return bool(row.get("tax_id") or row.get("gstin"))
+
+
+def _will_book(row, last_bill, accounts):
+	"""{will_book: the documents this line needs, ledger: the account of its cost}, or {} when the books do not
+	say enough to make them."""
+	step = row["step"]
+	if step == "pay_invoice":
+		return {"will_book": ["Payment Entry"]}
+	if step == "submit_then_pay":
+		return {"will_book": ["Payment Entry"]}
+	if step == "bank_charge":
+		ledger = _suggest(accounts, "bank charge", "bank fee", "financ", "administrative", "miscellaneous")
+		return {"will_book": ["Journal Entry"], "ledger": ledger} if ledger else {}
+	if step == "same_as_before":
+		before = row["booked_before_as"]
+		if before["voucher_type"] == "Journal Entry" and frappe.db.exists("Account", before["against"]):
+			kind = frappe.db.get_value("Account", before["against"], "account_type")
+			if kind not in ("Receivable", "Payable"):
+				return {"will_book": ["Journal Entry"], "ledger": before["against"]}
+		return {}
+	paid = step == "already_paid_needs_invoice" and row["party_type"] == "Supplier" and not row.get("invoice")
+	if step != "bill_missing" and not paid:
+		return {}
+	if _tax_expected(row["party"], last_bill):
+		return {"tax_note": _("This supplier's bills carry tax: the bill's own tax is needed to book it.")}
+	used = {i.expense_account for i in (last_bill or {}).get("items", [])} & {a.name for a in accounts}
+	ledger = next(iter(sorted(used)), None) or _suggest(accounts, "miscellaneous", "office", "administrative")
+	documents = ["Purchase Invoice"] if paid else ["Purchase Invoice", "Payment Entry"]
+	return {"will_book": documents, "ledger": ledger} if ledger else {}
+
+
+def plan_lines(lines, account, company, taken=()):
+	"""What is known about each unmatched statement line and its next step. Changes nothing. A line may carry
+	what the user said: party (who it is) and not_booked (the voucher found is another payment). `taken` are
+	the vouchers paired with other lines; one voucher or invoice is never given to two lines.
 
 	Returns {lines, parties, steps}: a party's open invoices and last bill are given once, and each step is
 	explained once, so that a month's statement fits in one answer to the assistant."""
 	if not lines:
-		return {"lines": [], "parties": [], "steps": {}}
+		return {"lines": [], "parties": [], "steps": {}, "expense_accounts": []}
 	known = _parties()
 	own = _compact(company)
 	history = _history(account, max(line["date"] for line in lines))
-	invoices, parties, out = {}, {}, []
+	accounts = _expense_accounts(company)
+	invoices, parties, out, taken = {}, {}, [], set(taken)
 	for line in lines:
 		text = f"{line.get('reference') or ''} {line.get('description') or ''}"
-		party, others = _find_party(text, line["amount"] > 0, known, own)
-		row = dict(line)
+		party, others = _find_party(line.get("party") or text, line["amount"] > 0, known, own)
+		row = {k: v for k, v in line.items() if k not in ("party", "not_booked")}
+		there = [] if line.get("not_booked") else _on_account(line, account, party, taken)
 		before = _before(line, _signature(text), history)
 		if party:
 			row.update({k: party[k] for k in ("party_type", "party")})
@@ -302,9 +463,15 @@ def plan_lines(lines, account, company):
 			if (party["party_type"] == "Customer") != (line["amount"] > 0):
 				row["step"] = "refund_or_other"
 			else:
-				row.update(_step(line, party, invoices[key], _booked(line, party, company)))
+				booked = [] if line.get("not_booked") else _booked(line, party, company, taken)
+				row.update(_step(line, party, invoices[key], booked or there))
+				if row.get("invoice"):
+					invoices[key] = [i for i in invoices[key] if i["name"] != row["invoice"]]
 				entry = parties.setdefault(key, {"party_type": key[0], "party": key[1]})
-				if row["step"] == "choose_invoices" and "open_invoices" not in entry:
+				short = (
+					row["step"] in ("choose_invoices", "bill_missing", "invoice_missing") and invoices[key]
+				)
+				if short and "open_invoices" not in entry:
 					entry["open_count"] = len(invoices[key])
 					entry["open_total"] = flt(sum(i["outstanding"] for i in invoices[key]), 2)
 					entry["open_invoices"] = [
@@ -317,22 +484,32 @@ def plan_lines(lines, account, company):
 					and "last_bill" not in entry
 				):
 					entry["last_bill"] = _last_bill(key[1], company)
+		elif there:
+			row.update({"step": "already_booked", **_voucher(there[0])})
 		elif party:
 			row["step"] = "employee"
 		elif before:
 			row["step"] = "same_as_before"
+		elif line["amount"] < 0 and not others and set(_words(text)) & CHARGES:
+			row["step"] = "bank_charge"
 		else:
 			row["step"] = "ask"
 		if before and row["step"] in ("same_as_before", "ask", "employee", "refund_or_other"):
 			row["booked_before_as"] = before
 		if others and not party:
 			row["could_be"] = [f"{o['party_type']} {o['party']}" for o in others]
+		about = parties.get((row.get("party_type"), row.get("party"))) or {}
+		row.update(_will_book(row, about.get("last_bill"), accounts))
+		if row.get("voucher"):
+			taken.add(row["voucher"])
 		out.append(row)
 	used = {r["step"] for r in out}
+	choose = used & {"bill_missing", "bank_charge", "ask", "already_paid_needs_invoice"}
 	return {
 		"lines": out,
 		"parties": [p for p in parties.values() if len(p) > 2],
 		"steps": {k: _(v) for k, v in STEPS.items() if k in used},
+		"expense_accounts": [a.name for a in accounts[:MAX_ACCOUNTS]] if choose else [],
 	}
 
 
@@ -374,6 +551,39 @@ def _payment_note(doc):
 
 
 def _invoice_note(doc):
+	"""The same bill booked twice, and payments already waiting for this invoice."""
+	note = _same_bill(doc) | (_waiting_payments(doc) or {})
+	return note or None
+
+
+def _same_bill(doc):
+	"""ERPNext refuses a supplier's bill number used before only when Accounts Settings say so."""
+	if doc.doctype != "Purchase Invoice" or not doc.bill_no or cint(doc.is_return):
+		return {}
+	same = frappe.get_list(
+		"Purchase Invoice",
+		filters={
+			"supplier": doc.supplier,
+			"bill_no": doc.bill_no,
+			"docstatus": ["<", 2],
+			"is_return": 0,
+			"name": ["not in", [doc.name, doc.amended_from or ""]],
+		},
+		fields=["name", "posting_date", "grand_total", "docstatus"],
+		limit_page_length=3,
+	)
+	if not same:
+		return {}
+	return {
+		"same_bill_no": [{**r, "posting_date": str(r.posting_date)} for r in same],
+		"duplicate_note": _(
+			"This supplier's bill number is already in the books. Unless the user says these are two bills, this "
+			"new one is a duplicate: say so, and delete it if it is still a draft."
+		),
+	}
+
+
+def _waiting_payments(doc):
 	if cint(doc.is_return) or (doc.docstatus == 1 and flt(doc.outstanding_amount) <= 0.005):
 		return None
 	from frappe_mcp.explain_tools import _unallocated

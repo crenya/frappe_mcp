@@ -30,6 +30,7 @@ CONFIRM_TOOLS = {
 		"This reverses its ledger and stock entries; documents made from it may need cancelling first.",
 	),
 	"delete_document": ("Delete", "This removes it for good."),
+	"book_bank_lines": ("Book", "This posts the bills, payments and journal entries they need."),
 }
 KEY = "confirm"
 TTL_SECONDS = 600
@@ -67,9 +68,9 @@ def applies(settings, name, params, stateless):
 		return False
 	if not settings.get("allow_write"):
 		return False
-	return not (
-		name in ("submit_document", "cancel_document") and settings.get("write_mode") == "Drafts Only"
-	)
+	if name == "book_bank_lines" and not (params.get("arguments") or {}).get("submit"):
+		return False  # drafts
+	return not (name != "delete_document" and settings.get("write_mode") == "Drafts Only")
 
 
 def _key():
@@ -151,10 +152,30 @@ def _summary(doctype, docname):
 	return f"{head} ({', '.join(details)})" if details else head
 
 
+def _bank_lines(arguments):
+	"""'4 bank lines (out 26,009.00, in 8,500.00)'."""
+	lines = [d for d in arguments.get("statement_lines") or [] if isinstance(d, dict)]
+	total = {"debit": 0.0, "credit": 0.0}
+	for d in lines:
+		side = "credit" if str(d.get("type") or "").lower() in ("credit", "cr", "deposit", "in") else "debit"
+		total[side] += abs(flt(d.get("amount")))
+	if not lines:
+		return None
+	return _("{0} bank lines (out {1}, in {2})").format(
+		len(lines), fmt_money(total["debit"]), fmt_money(total["credit"])
+	)
+
+
+def _subject(name, arguments):
+	if name == "book_bank_lines":
+		return _bank_lines(arguments)
+	return _summary(arguments.get("doctype"), arguments.get("name"))
+
+
 def ask(user, name, arguments):
 	"""The input_required result asking the user to confirm, or None when there is nothing to show (the tool
 	then runs and reports its own error, e.g. a document that does not exist)."""
-	summary = _summary(arguments.get("doctype"), arguments.get("name"))
+	summary = _subject(name, arguments)
 	if not summary:
 		return None
 	verb, effect = (_(t) for t in CONFIRM_TOOLS[name])
@@ -202,6 +223,8 @@ def answer(params, user, name, arguments):
 
 def declined(name, arguments):
 	verb = _(CONFIRM_TOOLS[name][0])
+	if name == "book_bank_lines":
+		return _("Not done: the user chose not to {0} {1}.").format(verb.lower(), _bank_lines(arguments))
 	return _("Not done: the user chose not to {0} {1} {2}.").format(
 		verb.lower(), arguments.get("doctype"), arguments.get("name")
 	)

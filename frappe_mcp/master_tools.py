@@ -316,7 +316,17 @@ def _leaf(doctype, extra=None, field="name"):
 
 
 def _single(doctype, field):
-	return frappe.db.get_single_value(doctype, field) if frappe.db.exists("DocType", doctype) else None
+	"""A setting's value; None when this version or site does not have it."""
+	if not frappe.db.exists("DocType", doctype) or not frappe.get_meta(doctype).has_field(field):
+		return None
+	return frappe.db.get_single_value(doctype, field)
+
+
+def _default_warehouse(company):
+	"""Stock Settings held it until v16 moved it to the Company."""
+	if company and frappe.get_meta("Company").has_field("default_warehouse"):
+		return frappe.db.get_value("Company", company, "default_warehouse")
+	return _single("Stock Settings", "default_warehouse")
 
 
 def _item_options(company, kind):
@@ -355,7 +365,7 @@ def _item_options(company, kind):
 		out["stock"] = {
 			"set": {"is_stock_item": 1},
 			"warehouses": _leaf("Warehouse", {"company": company, "disabled": 0}),
-			"default_warehouse": _single("Stock Settings", "default_warehouse"),
+			"default_warehouse": _default_warehouse(company),
 			"valuation_method": _single("Stock Settings", "valuation_method"),
 		}
 	if kind in (None, "service"):

@@ -20,6 +20,7 @@ from frappe_mcp.apps import APP_MAP_TOOLS, app_tools
 from frappe_mcp.attachments import ATTACHMENT_TOOLS
 from frappe_mcp.attendance_tools import ATTENDANCE_TOOLS
 from frappe_mcp.balance_sheet_tools import BALANCE_SHEET_TOOLS
+from frappe_mcp.bank_book_tools import BANK_BOOK_TOOLS
 from frappe_mcp.bank_tools import BANK_TOOLS
 from frappe_mcp.basis import answer_basis
 from frappe_mcp.business_tools import BUSINESS_TOOLS
@@ -900,6 +901,7 @@ TOOLS.update(DASHBOARD_TOOLS)
 TOOLS.update(COMPARE_TOOLS)
 TOOLS.update(COMPLIANCE_TOOLS)
 TOOLS.update(BANK_TOOLS)
+TOOLS.update(BANK_BOOK_TOOLS)
 TOOLS.update(ALLOCATE_TOOLS)
 TOOLS.update(CASH_FLOW_TOOLS)
 TOOLS.update(VALUATION_TOOLS)

@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -6,7 +7,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe_mcp import masking
 from frappe_mcp.tests.test_api import _json, _rpc
 
-CUSTOMER = "_MCP Mask Al Noor Trading"
+CUSTOMER = "MCP Mask Al Noor Trading"
 
 
 class TestMasker(FrappeTestCase):
@@ -100,6 +101,40 @@ class TestMasker(FrappeTestCase):
 		self.assertGreaterEqual(longest, 1)
 		self.assertTrue(all(masking._distinctive(v) for _, v in names.values()))
 
+	def test_names_as_people_type_them(self):
+		names = {
+			masking._norm(v): (k, v)
+			for k, v in (
+				("Customer", "Al Noor Trading LLC"),
+				("Supplier", "Gulf Steel (Dubai)"),
+				("Customer", "മലബാർ ട്രേഡേഴ്സ്"),
+				("Customer", "شركة النور للتجارة"),
+			)
+		}
+		noor = masking.code_for("Customer", "Al Noor Trading LLC")
+		steel = masking.code_for("Supplier", "Gulf Steel (Dubai)")
+		malabar = masking.code_for("Customer", "മലബാർ ട്രേഡേഴ്സ്")
+		arabic = masking.code_for("Customer", "شركة النور للتجارة")
+		for typed, masked in (
+			("al noor trading llc's balance?", f"{noor}'s balance?"),
+			("Al Noor Trading LLCന്റെ ബാലൻസ്", f"{noor}ന്റെ ബാലൻസ്"),
+			("bills of gulf steel (dubai) today", f"bills of {steel} today"),
+			("(Gulf Steel (Dubai))", f"({steel})"),
+			("മലബാർ ട്രേഡേഴ്സ് എത്ര തരാനുണ്ട്?", f"{malabar} എത്ര തരാനുണ്ട്?"),
+			("كم رصيد شركة النور للتجارة؟", f"كم رصيد {arabic}؟"),
+			(f"pay {noor} now", f"pay {noor} now"),
+		):
+			self.assertEqual(masking.Masker((names, 4)).scrub_text(typed), masked)
+
+	def test_a_short_form_does_not_cut_a_longer_name(self):
+		names = {masking._norm("Al Noor Trading LLC"): ("Customer", "Al Noor Trading LLC")}
+		m = masking.Masker((names, 4))
+		m.seed({masking.code_for("Customer", "Al Noor"): "Al Noor"})
+		self.assertEqual(
+			m.scrub_text("Paid by Al Noor Trading LLC"),
+			f"Paid by {masking.code_for('Customer', 'Al Noor Trading LLC')}",
+		)
+
 
 class TestMaskedEndpoint(FrappeTestCase):
 	def setUp(self):
@@ -174,3 +209,68 @@ class TestMaskedEndpoint(FrappeTestCase):
 		)["result"]
 		self.assertTrue(err["isError"])
 		self.assertNotIn(CUSTOMER, err["content"][0]["text"])
+
+
+class TestMaskTypedText(TestMaskedEndpoint):
+	"""crenya/mask_text: what the user typed, masked before a client gives it to its model."""
+
+	def setUp(self):
+		super().setUp()
+		masking.clear_directory()
+		frappe.cache.delete_value(masking.CACHE_PREFIX + "Administrator")
+
+	def tearDown(self):
+		super().tearDown()
+		masking.clear_directory()
+
+	def _mask(self, *texts, headers=None):
+		headers = {masking.HEADER: "1"} if headers is None else headers
+		return _json(_rpc("crenya/mask_text", {"texts": list(texts)}, headers=headers))
+
+	def test_a_name_never_shown_before(self):
+		r = self._mask(f"what does {CUSTOMER.lower()} owe?", "")["result"]
+		code = masking.code_for("Customer", CUSTOMER)
+		self.assertEqual(r["texts"], [f"what does {code} owe?", ""])
+		self.assertEqual(r["_meta"][masking.META_KEY], {code: CUSTOMER})
+		# the model's search with that code finds the customer
+		rows = self._search({masking.HEADER: "1"}, name=code)["structuredContent"]["rows"]
+		self.assertEqual(len(rows), 1)
+
+	def test_a_short_form_keeps_the_users_words(self):
+		code = masking.code_for("Customer", "mcp mask al noor")
+		r = self._mask("balance of mcp mask al noor please")["result"]
+		self.assertEqual(r["texts"], [f"balance of {code} please"])
+		self.assertEqual(r["_meta"][masking.META_KEY], {code: "mcp mask al noor"})
+
+	def test_the_sites_own_words_stay(self):
+		names = {"sales invoice trading": ("Supplier", "Sales Invoice Trading")}
+		short = masking._short_forms(names, sorted(names))
+		self.assertIsNone(short("sales invoice"))  # a DocType
+		self.assertIsNone(short("sales"))  # one word
+		names = {"al noor trading": ("Supplier", "Al Noor Trading")}
+		self.assertEqual(masking._short_forms(names, sorted(names))("Al Noor"), "Supplier")
+
+	def test_only_parties_the_user_may_read(self):
+		allowed = frappe.has_permission
+
+		def no_customers(doctype, *args, **kwargs):
+			return False if doctype == "Customer" else allowed(doctype, *args, **kwargs)
+
+		with patch("frappe_mcp.masking.frappe.has_permission", side_effect=no_customers):
+			texts, table = masking.mask_texts([f"what does {CUSTOMER} owe?"])
+		self.assertEqual(texts, [f"what does {CUSTOMER} owe?"])
+		self.assertEqual(table, {})
+
+	def test_a_value_the_user_was_shown_as_a_code(self):
+		code = masking.code_for("Person", "Fathima Beevi Kutty")
+		masking.remember({code: "Fathima Beevi Kutty"})
+		self.assertEqual(self._mask("call Fathima Beevi Kutty")["result"]["texts"], [f"call {code}"])
+
+	def test_not_asked_off_and_bad_input(self):
+		self.assertEqual(self._mask(CUSTOMER, headers={})["result"], {"texts": [CUSTOMER], "masked": False})
+		frappe.db.set_single_value("MCP Settings", "mask_personal_data", "Off")
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		self.assertEqual(self._mask(CUSTOMER)["result"]["texts"], [CUSTOMER])
+		for bad in ("x", [1], ["a"] * 11, ["a" * 100_001]):
+			r = _json(_rpc("crenya/mask_text", {"texts": bad}, headers={masking.HEADER: "1"}))
+			self.assertEqual(r["error"]["code"], -32602)

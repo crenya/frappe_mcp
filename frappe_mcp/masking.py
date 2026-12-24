@@ -16,12 +16,17 @@ Masking works on the fields that hold such data, on any other text in the same a
 a value already masked, and on the name of any customer, supplier, lead or employee of the site
 wherever it appears (remarks, comments, notes, descriptions). A person who is none of these (a
 contact's name typed into a note) can still pass through.
+
+What the user types never passes through a tool, so a client that hides personal data sends it to the
+site first (JSON-RPC method `crenya/mask_text`, see mask_texts()) and gives the model the masked text.
 """
 
 import hashlib
 import hmac
 import re
+import string
 import time
+from bisect import bisect_left
 
 import frappe
 
@@ -147,12 +152,17 @@ DIRECTORY_SOURCES = (
 	("Employee", "Employee", ("employee_name",)),
 )
 MAX_NAME_WORDS = 8
-_WORD = re.compile(r"[^\W_][\w&'.@/-]*")
+# a word in Latin letters, or in another script with its vowel signs; the two are split where they
+# meet, so a Malayalam or Hindi ending typed onto "Al Noor Trading" does not hide the name
+_WORD = re.compile(
+	r"[A-Za-z0-9\u00c0-\u024f][A-Za-z0-9_\u00c0-\u024f&'.@/-]*"
+	r"|[^\x00-\u024f\u060c\u061b\u061f\u06d4\u0964\u0965\u2000-\u200b\u200e-\u206f\u3001\u3002\uff0c\s]+"
+)
 _directories = {}  # site -> (expires, {normalised name: (kind, name)}, longest name in words)
 
 
 def _norm(text):
-	return " ".join(text.split()).casefold()
+	return " ".join(text.split()).rstrip(string.punctuation).casefold()
 
 
 def directory():
@@ -187,6 +197,8 @@ def _directory():
 				if not value or value in KEEP or not _distinctive(value) or CODE_RE.fullmatch(value):
 					continue
 				key = _norm(value)
+				if not key:
+					continue
 				names.setdefault(key, (kind, value))
 				longest = max(longest, min(len(key.split()), MAX_NAME_WORDS))
 	if len(_directories) > 32:
@@ -208,6 +220,7 @@ class Masker:
 		self._compiled = None
 		# the site's party names (see directory()); None for none
 		self.names, self.longest = names if names else ({}, 1)
+		self.short_form = None  # phrase -> kind, for the beginning of a name (typed text only)
 
 	def mask_value(self, kind, value):
 		if not isinstance(value, str):
@@ -258,11 +271,13 @@ class Masker:
 			return text
 		text = EMAIL_RE.sub(lambda m: self.mask_value("Email", m.group(0)), text)
 		text = GSTIN_RE.sub(lambda m: self.mask_value("TaxID", m.group(0)), text)
+		# whole party names first: a short form the user typed ("Al Noor") is among the masked values
+		# and must not cut "Al Noor Trading LLC" in two
+		if self.names and any(c.isalpha() for c in text):
+			text = self._names_in(text)
 		pattern = self._pattern()
 		if pattern is not None:
 			text = pattern.sub(lambda m: self.by_value[m.group(0)], text)
-		if self.names and any(c.isalpha() for c in text):
-			text = self._names_in(text)
 		return text
 
 	def _names_in(self, text):
@@ -272,12 +287,18 @@ class Masker:
 		while i < len(words):
 			hit = None
 			for j in range(min(len(words), i + self.longest) - 1, i - 1, -1):
-				start, end = words[i][0], words[j][1]
-				phrase = text[start:end]
-				found = self.names.get(_norm(phrase))
-				if found is None and phrase.endswith("."):
-					found, end = self.names.get(_norm(phrase[:-1])), end - 1
-				if found is not None and not CODE_RE.fullmatch(phrase) and text[end : end + 1] != "~":
+				start = words[i][0]
+				phrase = text[start : words[j][1]]
+				if "~" in phrase or text[words[j][1] : words[j][1] + 1] == "~":
+					continue  # part of a code
+				found, end = self._name(phrase)
+				if found is not None:
+					end += start
+					# the closing bracket or full stop that belongs to the name goes with it
+					value = found[1]
+					tail = value[len(value.rstrip(string.punctuation)) :]
+					if tail and text.startswith(tail, end):
+						end += len(tail)
 					hit = (start, end, found, j)
 					break
 			if hit:
@@ -289,6 +310,21 @@ class Masker:
 				i += 1
 		out.append(text[at:])
 		return "".join(out)
+
+	def _name(self, phrase):
+		"""((kind, name), length) of the party this phrase names, or (None, 0)."""
+		bare = phrase.rstrip(string.punctuation)
+		forms = [bare]
+		if bare[-2:].lower() == "'s":  # Al Noor's
+			forms.append(bare[:-2])
+		for form in forms:
+			found = self.names.get(_norm(form))
+			if found is None and self.short_form is not None:
+				kind = self.short_form(form)
+				found = (kind, form) if kind else None  # as typed: a search must use the user's words
+			if found is not None:
+				return found, len(form)
+		return None, 0
 
 	def _pattern(self):
 		"""One expression for every masked value, longest first ("Al Noor Trading LLC" before "Al Noor
@@ -325,6 +361,79 @@ def remember(table):
 	for code, value in table.items():
 		frappe.cache.hset(key, code, value)
 	frappe.cache.expire(frappe.cache.make_key(key), TABLE_SECONDS)
+
+
+MAX_TEXTS = 10
+MAX_TEXT_CHARS = 100_000
+SHORT_FORM_CHARS = 4000  # short forms are looked for in what a person types, not in long documents
+SHORT_FORM_LOOKUPS = 20
+
+
+def mask_texts(texts):
+	"""(masked texts, code -> value) for text on its way to the model without passing through a tool:
+	what the user typed. On top of what an answer masks, it knows every value this user has already
+	been shown as a code, and the beginning of a party's name ("Al Noor" of "Al Noor Trading LLC").
+
+	Only names of record types the user may read are looked for, so the answer never confirms the
+	existence of a party the user has no right to see.
+	"""
+	kinds = {
+		kind
+		for doctype, kind, _fields in DIRECTORY_SOURCES
+		if frappe.db.table_exists(doctype) and frappe.has_permission(doctype, "read")
+	}
+	names, longest = directory()
+	names = {key: v for key, v in names.items() if v[0] in kinds}
+	parties = sorted(names)
+	for code, value in (frappe.cache.hgetall(CACHE_PREFIX + frappe.session.user) or {}).items():
+		if isinstance(value, str) and _distinctive(value) and _norm(value):
+			names.setdefault(_norm(value), (frappe.safe_decode(code).split("~")[0], value))
+			longest = max(longest, min(len(value.split()), MAX_NAME_WORDS))
+
+	masker = Masker((names, longest))
+	out = []
+	for text in texts:
+		masker.short_form = _short_forms(names, parties) if len(text) <= SHORT_FORM_CHARS else None
+		out.append(masker.scrub_text(text))
+	return out, masker.table
+
+
+def _short_forms(names, parties):
+	"""phrase -> kind of the party whose name begins with it (two words or more), or None. A phrase
+	that also begins the name of an item, account, report or DocType is left as it is: "Steel Pipes"
+	is a question about stock, even when a supplier is called Steel Pipes Trading."""
+	left = [SHORT_FORM_LOOKUPS]
+
+	def kind_of(phrase):
+		key = _norm(phrase)
+		if " " not in key or not _distinctive(key):
+			return None
+		at = bisect_left(parties, key + " ")
+		if at >= len(parties) or not parties[at].startswith(key + " ") or left[0] <= 0:
+			return None
+		left[0] -= 1
+		return None if _is_site_word(key) else names[parties[at]][0]
+
+	return kind_of
+
+
+SITE_WORDS = (
+	("DocType", "name"),
+	("Report", "name"),
+	("Item", "name"),
+	("Item", "item_name"),
+	("Item Group", "name"),
+	("Account", "account_name"),
+	("Company", "name"),
+)
+
+
+def _is_site_word(phrase):
+	start = phrase.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+	return any(
+		frappe.db.table_exists(doctype) and frappe.db.exists(doctype, {field: ("like", start)})
+		for doctype, field in SITE_WORDS
+	)
 
 
 def unmask(node, found=None):

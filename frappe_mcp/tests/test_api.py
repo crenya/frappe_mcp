@@ -187,7 +187,12 @@ class TestMCPEndpoint(FrappeTestCase):
 		result = body["result"]
 		self.assertEqual(result["protocolVersion"], "2025-03-26")
 		self.assertEqual(
-			result["capabilities"], {"tools": {"listChanged": False}, "prompts": {"listChanged": False}}
+			result["capabilities"],
+			{
+				"tools": {"listChanged": False},
+				"prompts": {"listChanged": False},
+				"experimental": {"crenya/mask_text": {"always": False}},
+			},
 		)
 		self.assertEqual(
 			result["serverInfo"],

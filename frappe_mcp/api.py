@@ -46,6 +46,8 @@ INSTRUCTIONS = (
 	"Values like Customer~K7Q2MX, Employee~..., Email~... are codes for personal data the site hides from "
 	"you: use them exactly as given, in your answers and in tool arguments (they are turned back into the "
 	"real values before a tool runs, and the user sees the real names); never guess the real value. "
+	"A code in the user's question can stand for a shortened name: when an exact filter on it finds nothing, "
+	"look it up with global_search. "
 	"This connector works on the user's Frappe/ERPNext system as the signed-in user, limited by "
 	"their own permissions. Read tools look up, search, count, aggregate and report on records. "
 	"When an administrator has enabled writes, document tools can also create, update, submit, "
@@ -307,8 +309,39 @@ def _server_info():
 	return {"name": "frappe_mcp", "title": "crenyaMCP", "version": frappe_mcp.__version__}
 
 
-def _capabilities():
-	return {"tools": {"listChanged": False}, "prompts": {"listChanged": False}}
+# our own method: the text a user typed, with personal data as codes, before a client gives it to its model
+MASK_TEXT = "crenya/mask_text"
+
+
+def _capabilities(settings=None):
+	always = bool(settings) and settings.get("mask_personal_data") == "Always"
+	return {
+		"tools": {"listChanged": False},
+		"prompts": {"listChanged": False},
+		"experimental": {MASK_TEXT: {"always": always}},
+	}
+
+
+def _mask_text(settings, msg_id, params):
+	texts = params.get("texts")
+	if (
+		not isinstance(texts, list)
+		or len(texts) > masking.MAX_TEXTS
+		or not all(isinstance(t, str) for t in texts)
+		or sum(map(len, texts)) > masking.MAX_TEXT_CHARS
+	):
+		return _error(
+			msg_id,
+			INVALID_PARAMS,
+			_("texts must be a list of at most {0} strings, {1} characters in all").format(
+				masking.MAX_TEXTS, masking.MAX_TEXT_CHARS
+			),
+		)
+	if not masking.wanted(settings):
+		return _result(msg_id, {"texts": texts, "masked": False})
+	masked, table = masking.mask_texts(texts)
+	masking.remember(table)
+	return _result(msg_id, {"texts": masked, "masked": True, "_meta": {masking.META_KEY: table}})
 
 
 def _check_access(settings, user):
@@ -338,7 +371,7 @@ def _dispatch(settings, user, msg_id, method, params, version=None):
 			msg_id,
 			{
 				"protocolVersion": negotiated,
-				"capabilities": _capabilities(),
+				"capabilities": _capabilities(settings),
 				"serverInfo": _server_info(),
 				"instructions": INSTRUCTIONS,
 			},
@@ -349,7 +382,7 @@ def _dispatch(settings, user, msg_id, method, params, version=None):
 			msg_id,
 			{
 				"supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
-				"capabilities": _capabilities(),
+				"capabilities": _capabilities(settings),
 				"serverInfo": _server_info(),
 				"instructions": INSTRUCTIONS,
 			},
@@ -379,6 +412,9 @@ def _dispatch(settings, user, msg_id, method, params, version=None):
 
 	if method == "tools/call":
 		return _tools_call(settings, user, msg_id, params, stateless)
+
+	if method == MASK_TEXT:
+		return _mask_text(settings, msg_id, params)
 
 	return _error(msg_id, METHOD_NOT_FOUND, _("Method not found: {0}").format(method))
 

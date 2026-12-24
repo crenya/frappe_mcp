@@ -18,6 +18,10 @@ def no_opinion(doc=None, ptype=None, user=None):
 	return None
 
 
+def allow_all(doc=None, ptype=None, user=None):
+	return True
+
+
 def _with_hook(name):
 	def get_hooks(hook=None, *args, **kwargs):
 		hooks = ORIGINAL_HOOKS(hook, *args, **kwargs)
@@ -47,6 +51,25 @@ class TestRefusalReason(FrappeTestCase):
 		frappe.set_user(USER)
 		with self.assertRaisesRegex(ToolError, r"access rule from the frappe app .*todo.has_permission"):
 			call_tool("get_document", {"doctype": "ToDo", "name": todo.name})
+
+	def test_a_rule_for_every_doctype_does_not_hide_the_refusal(self):
+		# ERPNext 16.64 has a "*" rule (Company Restriction), asked first: its yes must not end the search
+		from frappe_mcp.guards import _hook_none_refuses
+
+		if not _hook_none_refuses():
+			self.skipTest("Frappe 15 lets the first rule that answers decide")
+
+		def hooks(hook=None, *args, **kwargs):
+			out = ORIGINAL_HOOKS(hook, *args, **kwargs)
+			if hook == "has_permission":
+				out = {**(out or {}), "*": ["frappe_mcp.tests.test_refusal.allow_all"]}
+			return out
+
+		todo = frappe.get_doc({"doctype": "ToDo", "description": "_mcp not yours"}).insert()
+		frappe.set_user(USER)
+		with patch("frappe.get_hooks", hooks):
+			with self.assertRaisesRegex(ToolError, r"access rule from the frappe app .*todo.has_permission"):
+				call_tool("get_document", {"doctype": "ToDo", "name": todo.name})
 
 	def test_app_access_rule_is_named(self):
 		todo = frappe.get_doc({"doctype": "ToDo", "description": "_mcp mine", "allocated_to": USER}).insert()

@@ -902,7 +902,8 @@ def refusal_reason(doc, ptype: str = "read") -> str | None:
 				return _("an access rule from the {0} app refuses it ({1}){2}").format(
 					method.split(".")[0], method, note
 				)
-			break
+			if not none_refuses:
+				break  # Frappe 15: the first rule that answers decides; 16 needs a yes from every rule
 		perms = get_role_permissions(frappe.get_meta(doc.doctype), user=user)
 		if not perms.get(ptype):
 			if (perms.get("if_owner") or {}).get(ptype) and doc.get("owner") != user:

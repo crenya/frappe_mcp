@@ -22,6 +22,7 @@ from frappe_mcp.basis import answer_basis
 from frappe_mcp.dashboard_tools import _company_for
 from frappe_mcp.guards import ToolError, check_doctype, check_document_references, check_write_access
 from frappe_mcp.settings import get_settings
+from frappe_mcp.settlement import plan_lines
 from frappe_mcp.utils import jsonable, schema
 from frappe_mcp.write_tools import WRITE_ANNOTATIONS, _check_doctype, _run
 
@@ -310,11 +311,14 @@ def bank_reconciliation(
 		end = max([to_date, *[line["date"] for line in lines]])
 		book = _entries(account, add_days(start, -MATCH_DAYS), add_days(end, MATCH_DAYS), False)
 		matched, missing, extra = _match(lines, book)
+		plan = plan_lines(missing, account, company)
 		result = {
 			"account": account,
 			"company": company,
 			"matched": matched,
-			"statement_lines_not_in_books": missing,
+			"statement_lines_not_in_books": plan["lines"],
+			"parties": plan["parties"],
+			"steps": plan["steps"],
 			"book_entries_not_on_statement": [e for e in extra if start <= e["posting_date"] <= end],
 			"book_balance_on_last_line": _book_balance(account, end),
 			"basis": _ledger_basis(account, company, start, end),
@@ -328,8 +332,10 @@ def bank_reconciliation(
 			result["statement_opening"] = flt(statement_opening, 2)
 			result["book_balance_before_first_line"] = _book_balance(account, add_days(start, -1))
 		result["next"] = _(
-			"Show the matches; for lines not in the books propose entries (ask before posting); then call "
-			"action clear with the matched entries and their clearance_date once the user agrees."
+			"Each line not in the books carries its step, explained in steps: follow it. Money to a supplier needs its Purchase "
+			"Invoice and money from a customer its Sales Invoice before the Payment Entry, which refers to it. "
+			"Show one table (line, who, what will be booked), ask all open questions together, and post after the "
+			"user agrees. Then call action clear with the matched entries and their clearance_date."
 		)
 		return jsonable(result)
 
@@ -622,8 +628,9 @@ BANK_TOOLS = {
 			"bank's ledger account, e.g. '1201 - Axis Bank - CF'. action entries lists the account's "
 			"vouchers with signed amounts (+ money in, - out) and whether each is cleared, plus the book "
 			"balance; match pairs bank statement lines with uncleared vouchers by amount and date (within 5 "
-			"days, reference as tie-break) and lists statement lines missing from the books and book entries "
-			"missing from the statement; clear sets clearance dates (a write: needs Allow Write, never in "
+			"days, reference as tie-break) and lists book entries missing from the statement and statement lines "
+			"missing from the books, each with the party found in its narration, their open invoices, how it was "
+			"booked before and the next step (pay this invoice, bill missing, already booked, ask); clear sets clearance dates (a write: needs Allow Write, never in "
 			"Drafts Only mode)."
 		),
 		"inputSchema": schema(

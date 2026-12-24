@@ -50,6 +50,7 @@ from frappe_mcp.write_tools import (
 	_not_single,
 	_result,
 	_run,
+	_with_notes,
 )
 
 IDENTIFIER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
@@ -299,7 +300,8 @@ def _save_new(doc, values, logged_args):
 		raise ToolError(_("save=true only inserts drafts; the action returned a submitted document"))
 	meta = _check_doctype(doc.doctype, "create")
 	_not_single(meta)
-	clean = _clean_values(meta, values)
+	dropped = []
+	clean = _clean_values(meta, values, dropped=dropped)
 
 	new_doc = frappe.get_doc(json.loads(frappe.as_json(doc.as_dict())))
 	for target in (new_doc, *new_doc.get_all_children()):
@@ -310,6 +312,7 @@ def _save_new(doc, values, logged_args):
 	check_document_references(meta, new_doc)
 	new_doc.insert(ignore_permissions=False, ignore_links=False, ignore_mandatory=False)
 	safety.tag(new_doc)
+	new_doc.flags.mcp_dropped = dropped
 	return new_doc
 
 
@@ -381,7 +384,7 @@ def _run_action(
 		if save:
 			created = _save_new(result, values, logged_args)
 			comments.append((created, "Created"))
-			converted = _result(created)
+			converted = _with_notes(_result(created), created, created.flags.mcp_dropped or [])
 		else:
 			converted = jsonable(_convert(result))
 		# over the cap the call fails and is rolled back, so nothing changes unseen

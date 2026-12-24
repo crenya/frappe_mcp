@@ -1,1 +1,0 @@
-import{a as e}from"./main-BKLvX0Oz.js";async function t(t){return await e(`deep-link://new-url`,e=>{t(e.payload)})}export{t as onOpenUrl};

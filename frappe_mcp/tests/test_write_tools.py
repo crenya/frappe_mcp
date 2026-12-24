@@ -548,11 +548,19 @@ class TestWriteTools(FrappeTestCase):
 			_call("create_document", doctype="Page", values={"page_name": "_mcp_page", "module": "Desk"})
 
 	def test_read_only_and_nested_set_fields_refused(self):
+		name = self._new_parent()["name"]
 		with self.assertRaisesRegex(ToolError, "computed in MCP Test Submittable is read-only"):
-			self._new_parent(computed="x")
+			_call("update_document", doctype=PARENT_DT, name=name, values={"computed": "x"})
 		for key in ("lft", "rgt", "old_parent"):
 			with self.assertRaisesRegex(ToolError, f"{key} in ToDo is read-only"):
 				_call("create_document", doctype="ToDo", values={"description": "x", key: 1})
+
+	def test_read_only_field_does_not_refuse_the_document(self):
+		res = self._new_parent(computed="x", items=[{"row_value": "a", "idx": 7, "parent": "other"}])
+		self.assertEqual([(n["field"], n["asked"]) for n in res["not_set"]], [("computed", "x")])
+		self.assertFalse(frappe.db.get_value(PARENT_DT, res["name"], "computed"))
+		self.assertEqual((res["doc"]["items"][0]["idx"], res["doc"]["items"][0]["row_value"]), (1, "a"))
+		self.assertNotIn("not_set", self._new_parent())
 
 	def test_child_row_names_validated(self):
 		res = self._new_parent(items=[{"row_value": "a"}])
@@ -581,9 +589,17 @@ class TestWriteTools(FrappeTestCase):
 			)
 
 	def test_forbidden_keys_in_rows_and_update(self):
-		for key in ("docstatus", "parent", "parenttype", "idx", "__islocal", "owner"):
-			with self.assertRaises(ToolError, msg=key):
-				self._new_parent(items=[{"row_value": "a", key: 1}])
+		# a row copied from a document that was read carries these: they are left out, never applied
+		for key in ("docstatus", "parent", "parenttype", "idx", "owner"):
+			res = self._new_parent(items=[{"row_value": "x"}, {"row_value": "a", key: 1}])
+			row = frappe.get_doc(PARENT_DT, res["name"]).get("items")[1]
+			self.assertEqual(
+				(row.docstatus, row.parent, row.parenttype, row.idx, row.owner),
+				(0, res["name"], PARENT_DT, 2, frappe.session.user),
+				key,
+			)
+		with self.assertRaises(ToolError):
+			self._new_parent(items=[{"row_value": "a", "__islocal": 1}])
 		name = self._new_parent()["name"]
 		with self.assertRaisesRegex(ToolError, "docstatus"):
 			_call("update_document", doctype=PARENT_DT, name=name, values={"docstatus": 1})

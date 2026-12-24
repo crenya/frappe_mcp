@@ -104,6 +104,20 @@ class TestDeskChat(FrappeTestCase):
 		self.assertTrue(body.rstrip().endswith("</body></html>"))
 		self.assertLess(body.index(LAUNCHER), body.index("</body>"))
 
+	def test_keep_flow_leaves_both(self):
+		_settings(desk_chat=1)
+		frappe.db.set_single_value("MCP Settings", "keep_flow", 1)
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		self.addCleanup(frappe.clear_document_cache, "MCP Settings", "MCP Settings")
+		body = self._body()
+		self.assertIn(FLOW, body)
+		self.assertEqual(body.count(LAUNCHER), 1)
+		self.assertIn("data-keep-flow", body)
+		self.assertLess(body.index("flow_launcher"), body.index(LAUNCHER))
+		frappe.db.set_single_value("MCP Settings", "keep_flow", 0)
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		self.assertNotIn("data-keep-flow", self._body())
+
 	def test_hook_runs_after_flow_and_is_idempotent(self):
 		_settings(desk_chat=1)
 		once = self._body()

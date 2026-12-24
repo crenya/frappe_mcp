@@ -7,6 +7,8 @@
 	if (window.top !== window || window.crenyamcp) return;
 
 	var PAGE = "/crenyamcp";
+	// MCP Settings > Keep Flow in the desk too: both buttons, and Cmd/Ctrl+I stays Flow's
+	var KEEP_FLOW = !!(document.currentScript && document.currentScript.hasAttribute("data-keep-flow"));
 	var STORE_KEY = "crenyamcp_launcher";
 	var DEFAULT_WIDTH = 420;
 	var MIN_WIDTH = 360;
@@ -32,8 +34,8 @@
 	// ---- page styles: Flow's controls hidden, our button's look, the room beside a docked panel
 	var page_css = document.createElement("style");
 	page_css.textContent =
-		// Frappe v16's Flow: its rail icon, sidebar row and launcher element never show while ours is on
-		'.dock-utilities [aria-label="Flow"], .sidebar-flow, flow-launcher { display: none !important; }' +
+		// Frappe v16's Flow: its rail icon, sidebar row and launcher element show only when Flow is kept
+		(KEEP_FLOW ? "" : '.dock-utilities [aria-label="Flow"], .sidebar-flow, flow-launcher { display: none !important; }') +
 		"@media screen { html[data-crenyamcp-docked] { margin-right: var(--crenyamcp-width); } }" +
 		"@media (prefers-reduced-motion: no-preference) { html[data-crenyamcp-sliding] { transition: margin-right " +
 		SLIDE_MS +
@@ -100,7 +102,7 @@
 			PAGE +
 			'" target="_blank" rel="noopener" title="Open full page" aria-label="Open full page">' +
 			'<svg viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7 9M12 10v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg></a>' +
-			'<button class="act close" title="Close (Ctrl/Cmd+I)" aria-label="Close">' +
+			'<button class="act close" title="' + (KEEP_FLOW ? "Close" : "Close (Ctrl/Cmd+I)") + '" aria-label="Close">' +
 			'<svg viewBox="0 0 16 16"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg></button>' +
 			"</div>" +
 			'<div class="shield"></div><div class="edge"></div>' +
@@ -195,6 +197,7 @@
 	function open(opts) {
 		opts = opts || {};
 		if (!host) build();
+		if (flow_open()) window.flow.toggle(); // one panel at a time
 		if (opts.slide !== false) slide();
 		state.open = true;
 		if (!frame) make_frame();
@@ -364,7 +367,7 @@
 	window.addEventListener(
 		"keydown",
 		function (e) {
-			if (!is_toggle_key(e)) return;
+			if (!is_toggle_key(e) || flow_panel()) return;
 			var target = e.composedPath ? e.composedPath()[0] : e.target;
 			// rich text keeps Cmd/Ctrl+I for italics
 			if (target && target.isContentEditable) return;
@@ -382,7 +385,7 @@
 		b.className = "crenyamcp-toggle " + cls;
 		b.setAttribute("aria-label", LABEL);
 		b.setAttribute("aria-pressed", state.open ? "true" : "false");
-		b.title = LABEL + " (Ctrl/Cmd+I)";
+		b.title = KEEP_FLOW ? LABEL : LABEL + " (Ctrl/Cmd+I)";
 		b.addEventListener("click", function (e) {
 			e.preventDefault();
 			toggle();
@@ -499,6 +502,7 @@
 	// ---- Flow (v16): the server drops its script; this covers a launcher that still got in and the
 	// rail's own Flow button, so neither can open a second panel or take Cmd/Ctrl+I
 	function neutralize_flow() {
+		if (KEEP_FLOW) return watch_flow();
 		var launcher = document.querySelector("flow-launcher");
 		if (launcher) launcher.remove();
 		if (window.frappe && frappe.flow) {
@@ -509,6 +513,27 @@
 				return false;
 			};
 		}
+	}
+
+	// Flow's own panel when it is kept and on this page, else null
+	function flow_panel() {
+		var launcher = KEEP_FLOW && document.querySelector("flow-launcher");
+		return (launcher && launcher.shadowRoot && launcher.shadowRoot.querySelector(".panel")) || null;
+	}
+
+	function flow_open() {
+		var flow = flow_panel();
+		return !!(flow && !flow.inert && window.flow && window.flow.toggle);
+	}
+
+	// ours closes when Flow's opens: both dock on the right
+	function watch_flow() {
+		var flow = flow_panel();
+		if (!flow || watch_flow.panel === flow) return;
+		watch_flow.panel = flow;
+		new MutationObserver(function () {
+			if (state.open && flow_open()) close();
+		}).observe(flow, { attributes: true, attributeFilter: ["inert"] });
 	}
 
 	function save() {
@@ -538,7 +563,7 @@
 		window.addEventListener("resize", place);
 		window.addEventListener("pagehide", save);
 		// when Flow's own button or shortcut handler is still around, it reaches our panel
-		window.flow = { toggle: toggle, open: open };
+		if (!KEEP_FLOW) window.flow = { toggle: toggle, open: open };
 		if (state.open || /(^|[#&])crenyamcp-open\b/.test(location.hash)) open({ focus: false, slide: false });
 	}
 

@@ -73,22 +73,43 @@ def _periods_left(slip, period):
 	return out
 
 
+def _counts_first_rupee() -> bool:
+	"""Whether this site's HRMS taxes `to - from + 1` in each slab (v15, early v16) or exactly
+	`to - from` (v16.62). Asked of HRMS itself: 100 at 100% gives 101 or 100."""
+	probe = frappe._dict(
+		tax_relief_limit=0,
+		slabs=[frappe._dict(from_amount=0, to_amount=0, percent_deduction=100, condition="")],
+		other_taxes_and_charges=[],
+	)
+	try:
+		tax, _other = _slab_function()(100, probe, None, frappe._dict())
+	except Exception:
+		frappe.clear_last_message()
+		return True
+	return flt(tax) != 100
+
+
 def _slab_lines(slab, annual):
 	"""The plain slabs (no condition) as HRMS adds them; conditional slabs are listed, not evaluated."""
 	lines, tax, skipped = [], 0.0, []
-	for s in slab.slabs:
+	extra = 1 if _counts_first_rupee() else 0
+	rows = slab.slabs if extra else sorted(slab.slabs, key=lambda s: flt(s.from_amount))
+	previous_to = None
+	for s in rows:
 		if cstr(s.condition).strip():
 			skipped.append(s)
 			continue
 		frm, to, pct = flt(s.from_amount), flt(s.to_amount), flt(s.percent_deduction)
-		if annual < frm:
+		# without the extra rupee HRMS reads 0-250000, 250001-400000 as one continuous scale
+		start = previous_to if not extra and previous_to and frm == previous_to + 1 else frm
+		previous_to = to
+		if annual < start or (not extra and annual == start):
 			continue
 		top = annual if (not to or annual < to) else to
-		part = (top - frm + 1) * pct * 0.01 if pct else 0.0
+		taxed = top - start + extra
+		part = taxed * pct * 0.01
 		tax += part
-		lines.append(
-			{"from": frm, "to": to or None, "percent": pct, "taxed": top - frm + 1, "tax": round(part, 2)}
-		)
+		lines.append({"from": frm, "to": to or None, "percent": pct, "taxed": taxed, "tax": round(part, 2)})
 	return lines, tax, skipped
 
 

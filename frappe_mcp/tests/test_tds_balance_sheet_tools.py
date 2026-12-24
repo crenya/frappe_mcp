@@ -8,6 +8,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_months, get_first_day, get_last_day, today
 
+from frappe_mcp import tds_tools
 from frappe_mcp.guards import ToolError
 from frappe_mcp.tools import call_tool
 
@@ -155,10 +156,34 @@ class TestExplainTds(FrappeTestCase):
 	def test_slabs_and_cess(self):
 		r = self._explain()
 		self.assertEqual(r["income_tax_slab"]["name"], self.slab)
-		self.assertEqual([s["tax"] for s in r["income_tax_slab"]["slabs"]], [0, 20000.05, 20000.1])
-		self.assertAlmostEqual(r["income_tax_slab"]["tax_for_year"], 41600.16, places=2)
+		# HRMS 16.62 taxes exactly to - from in each slab; before that, one rupee more
+		old = tds_tools._counts_first_rupee()
+		self.assertEqual(
+			[s["tax"] for s in r["income_tax_slab"]["slabs"]],
+			[0, 20000.05, 20000.1] if old else [0, 20000, 20000],
+		)
+		self.assertAlmostEqual(r["income_tax_slab"]["tax_for_year"], 41600.16 if old else 41600, places=2)
 		self.assertEqual(r["this_slip"], self.this_month)
 		self.assertIn("/ 11 period(s) left", " ".join(r["steps"]))
+
+	def test_slab_lines_add_up_to_hrms(self):
+		# slabs written 0-250000, 250001-500000 as well as 0-250000, 250000-500000, at the edges too
+		for gap in (0, 1):
+			slab = frappe._dict(
+				tax_relief_limit=0,
+				other_taxes_and_charges=[],
+				slabs=[
+					frappe._dict(from_amount=0, to_amount=250000, percent_deduction=0, condition=""),
+					frappe._dict(
+						from_amount=250000 + gap, to_amount=500000, percent_deduction=5, condition=""
+					),
+					frappe._dict(from_amount=500000 + gap, to_amount=0, percent_deduction=20, condition=""),
+				],
+			)
+			for annual in (100000, 250000, 250001, 300000, 500000, 500001, 812345.67):
+				official, _other = tds_tools._slab_function()(annual, slab, None, frappe._dict())
+				_lines, tax, _skipped = tds_tools._slab_lines(slab, annual)
+				self.assertAlmostEqual(tax, official, places=2, msg=f"{gap} {annual}")
 
 	def test_causes(self):
 		causes = {c["cause"] for c in self._explain()["causes"]}
@@ -180,7 +205,8 @@ class TestExplainTds(FrappeTestCase):
 		r = self._explain_with(extra_income=100000)
 		w = r["what_if"]
 		# 1,000,000 taxable: 0 + 20,000.05 + 30,000.10, + 4% cess = 52,000.16 against 41,600.16
-		self.assertAlmostEqual(w["tax_for_year"], 52000.16, places=2)
+		old = tds_tools._counts_first_rupee()
+		self.assertAlmostEqual(w["tax_for_year"], 52000.16 if old else 52000, places=2)
 		self.assertAlmostEqual(w["change_in_tax"], 10400.0, places=2)
 		self.assertAlmostEqual(w["still_to_deduct"], round(r["still_to_deduct"] + 10400.0, 2), places=2)
 		self.assertAlmostEqual(w["per_period"], round(w["still_to_deduct"] / 10, 2), places=2)

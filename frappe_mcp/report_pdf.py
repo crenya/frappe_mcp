@@ -295,10 +295,10 @@ def _tax_rows(meta, doc, fields=("tax_id", "gstin")):
 	return rows
 
 
-def _address_for(doctype, name, preferred=None):
-	"""(lines, tax rows) of a party's or the company's address, when the user may read it."""
+def _address_name(doctype, name, preferred=None):
+	"""The address to print for a party or the company, when the user may read addresses."""
 	if not frappe.db.exists("DocType", "Address") or not frappe.has_permission("Address", "read"):
-		return [], []
+		return None
 	address = preferred
 	if not address:
 		links = frappe.get_all(
@@ -315,7 +315,13 @@ def _address_for(doctype, name, preferred=None):
 				limit=1,
 			)
 			address = pick[0].name if pick else None
-	if not address or not frappe.db.exists("Address", address):
+	return address if address and frappe.db.exists("Address", address) else None
+
+
+def _address_for(doctype, name, preferred=None):
+	"""(lines, tax rows) of a party's or the company's address, when the user may read it."""
+	address = _address_name(doctype, name, preferred)
+	if not address:
 		return [], []
 	doc = frappe.get_doc("Address", address)
 	return _lines(doc), _tax_rows(frappe.get_meta("Address"), doc)
@@ -395,9 +401,17 @@ def _clean_html(html):
 		uri = _data_uri(img.get("src"))
 		if uri:
 			img["src"] = uri
-		elif str(img.get("src") or "").startswith("/"):
+		elif _is_own_url(img.get("src")):
 			img.decompose()  # a file of this site that is not on disk: no broken-image box
 	return str(soup)
+
+
+def _is_own_url(src):
+	"""An image address that can only be a file of this site (or is empty)."""
+	src = str(src or "").strip()
+	if not src or (src.startswith("/") and not src.startswith("//")):
+		return True
+	return src.startswith(frappe.utils.get_url().rstrip("/") + "/")
 
 
 def _has_content(html):
@@ -406,6 +420,36 @@ def _has_content(html):
 	if "<img" in html.lower():
 		return True
 	return bool(re.sub(r"<[^>]*>|&nbsp;|\s", "", html))
+
+
+class _ReportDoc(frappe._dict):
+	"""What a letter head's template sees as `doc`. A report has a company but no number, customer or
+	billing address: those are blank, where Frappe would print None or the braces themselves."""
+
+	def __getattr__(self, key):
+		if key.startswith("__"):
+			raise AttributeError(key)
+		return self.get(key, "")
+
+
+def _is_template(html):
+	return "{{" in (html or "") or "{%" in (html or "")
+
+
+def _fill_letter_head(head, company):
+	"""Letter heads are Jinja templates (ERPNext v16's own ones read the company's logo, address and
+	contacts). Frappe hands them over unfilled and fills them when it prints a document; so do we."""
+	if not _is_template(head.get("content")) and not _is_template(head.get("footer")):
+		return
+	doc = _ReportDoc(
+		company=company,
+		company_name=frappe.db.get_value("Company", company, "company_name") or company,
+		company_address=_address_name("Company", company) or "",
+	)
+	for part in ("content", "footer"):
+		if _is_template(head.get(part)):
+			# the same template, written by a System Manager, that Frappe itself renders on every print
+			head[part] = frappe.render_template(head[part], {"doc": doc})  # nosemgrep
 
 
 def _letter_head(spec):
@@ -429,10 +473,24 @@ def _letter_head(spec):
 		return None
 	if not name:
 		name = frappe.db.get_value("Letter Head", {"is_default": 1, "disabled": 0}, "name")
+	is_template = _is_template(head.get("content")) or _is_template(head.get("footer"))
+	messages = len(frappe.local.message_log)
+	try:
+		_fill_letter_head(head, spec.company)
+	except Exception:
+		# one made for invoices only (it reads items, totals ...): the report is worth more than its header
+		del frappe.local.message_log[messages:]
+		spec.letter_head_note = _(
+			"Letter Head {0} could not be filled in for a report, so it was left out. It uses fields that only a document such as an invoice has."
+		).format(name)
+		return None
 	if not _has_content(head.get("content")) and not _has_content(head.get("footer")):
 		return None
+	if head.get("custom_css") and _has_content(head.get("content")):
+		head["content"] += f"<style>{head['custom_css']}</style>"
 	return {
 		"name": name,
+		"is_template": is_template,
 		"content": _clean_html(head.get("content")) if _has_content(head.get("content")) else "",
 		"footer": _clean_html(head.get("footer")) if _has_content(head.get("footer")) else "",
 	}
@@ -1418,6 +1476,8 @@ def _pdf(spec, data):
 		spec.style == "standard"
 		and spec.kind in ("statement", "receivables")
 		and spec.party_type == "Customer"
+		# ERPNext's own statement leaves a template letter head unfilled (v15) or fills it as an invoice (v16)
+		and not (ctx["letter_head"] and ctx["letter_head"]["is_template"])
 	):
 		if spec.party:
 			return _standard_pdf(spec, ctx)
@@ -1642,6 +1702,7 @@ def _meta(spec, data):
 		"period": data["period"],
 		"orientation": data["orientation"],
 		"letter_head": spec.get("letter_head_used"),
+		**({"letter_head_note": spec.letter_head_note} if spec.get("letter_head_note") else {}),
 		"accent": spec.get("accent_used") if spec.style == "premium" else None,
 		"currency": data.get("currency"),
 		"figures": data.get("figures"),

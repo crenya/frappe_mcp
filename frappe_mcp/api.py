@@ -140,6 +140,8 @@ INSTRUCTIONS = (
 	"reconciles exact-amount matches. Before posting anything for a bank line, check it is not already in the "
 	"books (bank_reconciliation entries) so nothing is posted twice. Before creating an account, customer, "
 	"supplier or item, search for an existing one by name and number and use it instead of a duplicate. "
+	"To allocate a payment or advance that is already submitted to an invoice, call allocate_payment (list, then "
+	"allocate); never cancel the payment or look for a button for it. "
 	"When a field is read-only, do not try to write it: find the ERPNext tool or document that sets it. "
 	"When a document must equal a bank amount exactly, keep the paise (disable rounded total). "
 	"For questions about tax, e-invoicing or compliance on this site, call compliance_status rather than "

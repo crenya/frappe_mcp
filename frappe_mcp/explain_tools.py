@@ -235,8 +235,8 @@ def explain_outstanding(*, voucher_type, voucher_no):
 					"cause": "payment_not_linked",
 					"detail": _(
 						"{0} has {1} {2} paid or credited that is not linked to any invoice: {3}. A payment saved "
-						"without this invoice in its references does not reduce it. Link them in Payment "
-						"Reconciliation."
+						"without this invoice in its references does not reduce it. Link them with "
+						"allocate_payment, or in Payment Reconciliation."
 					).format(
 						party,
 						currency,

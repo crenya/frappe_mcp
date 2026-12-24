@@ -34,64 +34,69 @@ def _company():
 	)
 
 
+def _records(cls):
+	"""The company, parties, letter head and reports these tests print."""
+	frappe.set_user("Administrator")
+	cls.company = _company()
+	cls.customer = _gl_party("Customer")
+	cls.supplier = _gl_party("Supplier")
+	if not frappe.db.exists("User", NOBODY):
+		frappe.get_doc(
+			{"doctype": "User", "email": NOBODY, "first_name": "Nobody", "send_welcome_email": 0}
+		).insert(ignore_permissions=True)
+	if not frappe.db.exists("Letter Head", LH):
+		frappe.get_doc(
+			{
+				"doctype": "Letter Head",
+				"letter_head_name": LH,
+				"source": "HTML",
+				"content": "<div>Test Letter Head Co</div>",
+				"footer": "<div>test footer</div>",
+			}
+		).insert(ignore_permissions=True)
+	if not frappe.db.exists("Report", CUSTOM_REPORT):
+		frappe.get_doc(
+			{
+				"doctype": "Report",
+				"report_name": CUSTOM_REPORT,
+				"ref_doctype": "Customer",
+				"report_type": "Query Report",
+				"is_standard": "No",
+				"module": "Selling",
+				"query": "select name as `Name:Data:160`, customer_group as `Group:Data:120`, "
+				"creation as `Created:Datetime:140` from `tabCustomer` order by name limit 25",
+			}
+		).insert(ignore_permissions=True)
+	if not frappe.db.exists("Report", BUILDER_REPORT):
+		frappe.get_doc(
+			{
+				"doctype": "Report",
+				"report_name": BUILDER_REPORT,
+				"ref_doctype": "Customer",
+				"report_type": "Report Builder",
+				"is_standard": "No",
+				"module": "Selling",
+				"json": json.dumps(
+					{
+						"columns": [
+							["name", "Customer"],
+							["customer_group", "Customer"],
+							["disabled", "Customer"],
+						],
+						"filters": [],
+						"sort_by": "Customer.name",
+						"sort_order": "asc",
+					}
+				),
+			}
+		).insert(ignore_permissions=True)
+
+
 class TestReportPdf(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
-		frappe.set_user("Administrator")
-		cls.company = _company()
-		cls.customer = _gl_party("Customer")
-		cls.supplier = _gl_party("Supplier")
-		if not frappe.db.exists("User", NOBODY):
-			frappe.get_doc(
-				{"doctype": "User", "email": NOBODY, "first_name": "Nobody", "send_welcome_email": 0}
-			).insert(ignore_permissions=True)
-		if not frappe.db.exists("Letter Head", LH):
-			frappe.get_doc(
-				{
-					"doctype": "Letter Head",
-					"letter_head_name": LH,
-					"source": "HTML",
-					"content": "<div>Test Letter Head Co</div>",
-					"footer": "<div>test footer</div>",
-				}
-			).insert(ignore_permissions=True)
-		if not frappe.db.exists("Report", CUSTOM_REPORT):
-			frappe.get_doc(
-				{
-					"doctype": "Report",
-					"report_name": CUSTOM_REPORT,
-					"ref_doctype": "Customer",
-					"report_type": "Query Report",
-					"is_standard": "No",
-					"module": "Selling",
-					"query": "select name as `Name:Data:160`, customer_group as `Group:Data:120`, "
-					"creation as `Created:Datetime:140` from `tabCustomer` order by name limit 25",
-				}
-			).insert(ignore_permissions=True)
-		if not frappe.db.exists("Report", BUILDER_REPORT):
-			frappe.get_doc(
-				{
-					"doctype": "Report",
-					"report_name": BUILDER_REPORT,
-					"ref_doctype": "Customer",
-					"report_type": "Report Builder",
-					"is_standard": "No",
-					"module": "Selling",
-					"json": json.dumps(
-						{
-							"columns": [
-								["name", "Customer"],
-								["customer_group", "Customer"],
-								["disabled", "Customer"],
-							],
-							"filters": [],
-							"sort_by": "Customer.name",
-							"sort_order": "asc",
-						}
-					),
-				}
-			).insert(ignore_permissions=True)
+		_records(cls)
 
 	def setUp(self):
 		frappe.set_user("Administrator")
@@ -489,3 +494,77 @@ class TestReportPdf(FrappeTestCase):
 		self.assertEqual(frappe.local.response.type, "download")
 		with self.assertRaises(frappe.ValidationError):
 			report_pdf.download(kind="statement")
+
+
+class TestLetterHeadTemplates(FrappeTestCase):
+	"""Letter heads written as templates. On a report of customers, so it also runs without any ledger."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		_records(cls)
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+
+	def spec(self, **kw):
+		return report_pdf.resolve(kind="report", report_name=CUSTOM_REPORT, company=self.company, **kw)
+
+	def _jinja_head(self, content, footer=""):
+		"""The letter head on the shared test record, for this test only."""
+		before = frappe.db.get_value("Letter Head", LH, ["content", "footer"], as_dict=True)
+		self.addCleanup(frappe.db.set_value, "Letter Head", LH, dict(before))
+		frappe.db.set_value("Letter Head", LH, {"content": content, "footer": footer})
+		return self.spec(letter_head=LH)
+
+	def test_letter_head_templates_are_filled_in(self):
+		# what ERPNext v16's default letter head does: the company's logo, name and an invoice's own fields
+		spec = self._jinja_head(
+			"""{% set logo = frappe.db.get_value("Company", doc.company, "company_logo") or "/files/no-logo.png" %}
+			<img src="{{ frappe.utils.get_url(logo) }}"><b>{{ doc.company }}</b>
+			{% if doc.billing_address %}wrong{% endif %}<i>[{{ doc.doctype }}|{{ doc.name }}|{{ doc.no_such_field }}]</i>""",
+			"<div>Footer of {{ doc.company }}</div>",
+		)
+		head = report_pdf._letter_head(spec)
+		self.assertIn(f"<b>{frappe.utils.escape_html(self.company)}</b>", head["content"])
+		self.assertIn("<i>[||]</i>", head["content"])
+		self.assertNotIn("wrong", head["content"])
+		self.assertIn(self.company, head["footer"].replace("&amp;", "&"))
+		for part in (head["content"], head["footer"]):
+			self.assertNotIn("{{", part)
+			self.assertNotIn("{%", part)
+		for style in report_pdf.STYLES:
+			spec = self.spec(letter_head=LH, style=style)
+			content, meta = report_pdf.build(spec)
+			self.assertTrue(content.startswith(b"%PDF"), style)
+			self.assertEqual(meta["letter_head"], LH)
+
+	def test_letter_head_template_that_fails_does_not_stop_the_report(self):
+		spec = self._jinja_head("<div>{{ doc.get_formatted('grand_total') }}</div>")
+		self.assertIsNone(report_pdf._letter_head(spec))
+		content, meta = report_pdf.build(self.spec(letter_head=LH))
+		self.assertTrue(content.startswith(b"%PDF"))
+		self.assertIsNone(meta["letter_head"])
+		self.assertIn(LH, meta["letter_head_note"])
+
+	def test_letter_head_drops_images_this_site_does_not_have(self):
+		own = frappe.utils.get_url("/files/no-such-logo.png")
+		html = report_pdf._clean_html(f'<img src="{own}"><img src=""><img src="/files/none.png"><p>Hi</p>')
+		self.assertNotIn("<img", html)
+		self.assertIn("Hi", html)
+
+	def test_statement_with_a_template_letter_head(self):
+		if not self.customer:
+			self.skipTest("no customer ledger on this site")
+		self._jinja_head("<div>{{ doc.company }}</div>")
+		spec = report_pdf.resolve(
+			kind="statement", customer=self.customer, company=self.company, style="standard", letter_head=LH
+		)
+		# ERPNext's own statement would print the braces (v15) or its own document type (v16)
+		with patch(
+			"erpnext.accounts.doctype.process_statement_of_accounts.process_statement_of_accounts.get_report_pdf"
+		) as own:
+			content, meta = report_pdf.build(spec)
+		own.assert_not_called()
+		self.assertTrue(content.startswith(b"%PDF"))
+		self.assertEqual(meta["letter_head"], LH)

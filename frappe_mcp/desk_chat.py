@@ -63,8 +63,8 @@ def get_roots():
 
 
 def add_to_page(response, request):
-	"""`after_request` hook: with desk chat on, adds our launcher to desk pages of allowed users and
-	takes Flow's launcher out of them. Never breaks a page."""
+	"""`after_request` hook: with desk chat on, adds our launcher to desk pages of allowed users and,
+	unless MCP Settings keep Flow, takes Flow's launcher out of them. Never breaks a page."""
 	try:
 		_add_to_page(response, request)
 	except Exception:
@@ -90,16 +90,18 @@ def _add_to_page(response, request):
 		return
 
 	html = response.get_data(as_text=True)
+	keep_flow = bool(get_settings().get("keep_flow"))
 	# the desk is also served to Guests (login redirects happen in the client), so strip Flow for
 	# everyone while the chat is on, but add ours only for those who may use it
-	stripped = FLOW_SCRIPT.sub("", html)
+	stripped = html if keep_flow else FLOW_SCRIPT.sub("", html)
 	allowed, _reason = access()
 	if allowed and LAUNCHER not in stripped:
 		head, body_end, tail = stripped.rpartition("</body>")
 		if not body_end:
 			return
 		version = _version()
-		script = f'<script src="{LAUNCHER}?v={version}" defer data-crenyamcp-launcher></script>'
+		flow = " data-keep-flow" if keep_flow else ""
+		script = f'<script src="{LAUNCHER}?v={version}" defer data-crenyamcp-launcher{flow}></script>'
 		stripped = head + script + body_end + tail
 	if stripped != html:
 		response.set_data(stripped)

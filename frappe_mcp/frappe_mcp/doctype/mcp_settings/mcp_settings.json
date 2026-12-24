@@ -204,7 +204,15 @@
    "fieldtype": "Check",
    "label": "Show crenya chat in the desk",
    "default": "0",
-   "description": "Adds the Crenya chat as a side panel in the ERPNext desk (Cmd/Ctrl+I) and as a full page at /crenyamcp. On Frappe v16 it replaces the built-in Flow assistant. People sign in to Crenya AI in the chat; the server holds no AI keys."
+   "description": "Adds the Crenya chat as a side panel in the ERPNext desk (Cmd/Ctrl+I) and as a full page at /crenyamcp. On Frappe v16 it replaces the built-in Flow assistant, unless you keep both below. People sign in to Crenya AI in the chat; the server holds no AI keys."
+  },
+  {
+   "fieldname": "keep_flow",
+   "fieldtype": "Check",
+   "label": "Keep Flow in the desk too",
+   "default": "0",
+   "depends_on": "desk_chat",
+   "description": "Frappe v16 only. Shows both buttons: Cmd/Ctrl+I opens Flow, the crenya button opens crenya. Flow answers with the AI model set up in Flow; the privacy and write settings on this page do not apply to Flow's own tools."
   },
   {
    "fieldname": "desk_chat_roles",
@@ -223,7 +231,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-16 10:00:00.000000",
- "modified": "2026-12-23 19:00:00.000000",
+ "modified": "2026-12-24 15:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",
@@ -257,6 +265,7 @@
   "mask_personal_data",
   "desk_chat_section",
   "desk_chat",
+  "keep_flow",
   "desk_chat_roles"
  ]
 }

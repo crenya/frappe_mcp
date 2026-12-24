@@ -314,3 +314,23 @@ has_permission = {
 	"MCP Metric Alert": "frappe_mcp.metric_alerts.has_permission",
 	"MCP Report Schedule": "frappe_mcp.report_delivery.has_permission",
 }
+
+# Frappe 16.60 and later: the explain tools for agents made in Flow. Flow's own assistant and clients of
+# Frappe's MCP server find them through skills/explain-erpnext-numbers instead.
+flow_tools = [
+	"frappe_mcp.flow_tools.explain_ar_vs_gl",
+	"frappe_mcp.flow_tools.explain_attendance",
+	"frappe_mcp.flow_tools.explain_balance_sheet",
+	"frappe_mcp.flow_tools.explain_cannot_cancel",
+	"frappe_mcp.flow_tools.explain_error",
+	"frappe_mcp.flow_tools.explain_exchange_gain_loss",
+	"frappe_mcp.flow_tools.explain_gratuity",
+	"frappe_mcp.flow_tools.explain_gross_profit",
+	"frappe_mcp.flow_tools.explain_leave_balance",
+	"frappe_mcp.flow_tools.explain_net_pay",
+	"frappe_mcp.flow_tools.explain_outstanding",
+	"frappe_mcp.flow_tools.explain_stock_rate",
+	"frappe_mcp.flow_tools.explain_stock_vs_gl",
+	"frappe_mcp.flow_tools.explain_tax",
+	"frappe_mcp.flow_tools.explain_tds",
+]

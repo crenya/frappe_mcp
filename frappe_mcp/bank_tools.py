@@ -11,10 +11,11 @@ account numbers and stays blocked by default, is not needed.
 import collections
 import difflib
 import json
+from urllib.parse import quote, urlencode
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, date_diff, flt, getdate, today
+from frappe.utils import add_days, date_diff, flt, formatdate, getdate, now_datetime, today
 
 from frappe_mcp import safety
 from frappe_mcp.basis import answer_basis
@@ -96,6 +97,25 @@ def _book_balance(account, on):
 		.where((gle.account == account) & (gle.is_cancelled == 0) & (gle.posting_date <= on))
 	).run()
 	return flt(value[0][0] if value and value[0][0] is not None else 0, 2)
+
+
+def _ledger_basis(account, company, from_date, to_date):
+	"""What the figures were read from, for the line under the answer: the account's General Ledger."""
+	period = f"{formatdate(from_date)} to {formatdate(to_date)}"
+	query = {
+		"company": company,
+		"account": json.dumps([account]),
+		"from_date": str(from_date),
+		"to_date": str(to_date),
+	}
+	return {
+		"doctype": "GL Entry",
+		"filters": [f"Account: {account}", formatdate(to_date) if from_date == to_date else period],
+		"submitted_only": True,
+		"as_of": now_datetime().strftime("%Y-%m-%d %H:%M"),
+		"open": "/app/query-report/General%20Ledger?" + urlencode(query, quote_via=quote),
+		"fixed": True,
+	}
 
 
 def _statement_lines(lines, keep_description=False):
@@ -280,6 +300,7 @@ def bank_reconciliation(
 				"uncleared_in": flt(sum(r["amount"] for r in uncleared if r["amount"] > 0), 2),
 				"uncleared_out": flt(-sum(r["amount"] for r in uncleared if r["amount"] < 0), 2),
 				"entries": rows,
+				"basis": _ledger_basis(account, company, from_date, to_date),
 			}
 		)
 
@@ -296,6 +317,7 @@ def bank_reconciliation(
 			"statement_lines_not_in_books": missing,
 			"book_entries_not_on_statement": [e for e in extra if start <= e["posting_date"] <= end],
 			"book_balance_on_last_line": _book_balance(account, end),
+			"basis": _ledger_basis(account, company, start, end),
 		}
 		if statement_closing not in (None, ""):
 			result["statement_closing"] = flt(statement_closing, 2)

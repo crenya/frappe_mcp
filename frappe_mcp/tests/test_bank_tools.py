@@ -2,10 +2,11 @@
 
 import json
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, getdate, today
+from frappe.utils import add_days, formatdate, getdate, today
 
 from frappe_mcp.guards import ToolError
 from frappe_mcp.tools import call_tool
@@ -88,6 +89,24 @@ class TestBankReconciliation(FrappeTestCase):
 		self.assertEqual(mine[self.jes[0]]["amount"], 1000.5)
 		self.assertEqual(mine[self.jes[1]]["amount"], -250)
 		self.assertIsNone(mine[self.jes[0]]["clearance_date"])
+
+	def test_figures_say_where_they_come_from(self):
+		day = str(self.t)
+		one = call_tool(
+			"bank_reconciliation",
+			{"action": "entries", "account": self.bank, "from_date": day, "to_date": day},
+		)["basis"]
+		self.assertEqual(one["filters"], [f"Account: {self.bank}", formatdate(day)])
+		url = urlparse(one["open"])
+		self.assertEqual(url.path, "/app/query-report/General%20Ledger")
+		query = {k: v[0] for k, v in parse_qs(url.query).items()}
+		self.assertEqual(json.loads(query["account"]), [self.bank])
+		self.assertEqual((query["company"], query["from_date"], query["to_date"]), (self.company, day, day))
+		line = {"date": day, "amount": 1, "type": "credit"}
+		matched = call_tool(
+			"bank_reconciliation", {"action": "match", "account": self.bank, "statement_lines": [line]}
+		)
+		self.assertIn(self.bank, matched["basis"]["filters"][0])
 
 	def test_account_by_part_of_its_name(self):
 		out = call_tool("bank_reconciliation", {"action": "entries", "account": BANK})

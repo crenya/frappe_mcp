@@ -173,3 +173,18 @@ class TestConfirmInClient(FrappeTestCase):
 		self.assertIn(values.customer_name, text)
 		self.assertIn(str(values.posting_date), text)
 		self.assertIn(json.dumps(name)[1:-1], text)
+
+	def test_booking_bank_lines_asks_only_when_it_posts(self):
+		lines = [
+			{"date": "2026-12-20", "amount": 14000, "type": "debit", "reference": "X"},
+			{"date": "2026-12-21", "amount": 8500, "type": "credit", "reference": "Y"},
+		]
+		with patch.object(api, "call_tool", return_value={}) as ran:
+			asked = _call("book_bank_lines", {"statement_lines": lines, "submit": True})
+			self.assertEqual(asked["resultType"], "input_required")
+			message = asked["inputRequests"][confirm.KEY]["params"]["message"]
+			self.assertIn("Book 2 bank lines", message)
+			self.assertIn("14,000", message)
+			ran.assert_not_called()
+			self.assertEqual(_call("book_bank_lines", {"statement_lines": lines})["resultType"], "complete")
+			ran.assert_called_once()

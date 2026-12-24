@@ -106,6 +106,8 @@ class TestMasterTools(FrappeTestCase):
 		self.assertIn("expense_accounts", o["service"])
 		self.assertIn("ask", o["kinds"].lower())
 		self.assertNotIn("stock", o)
+		o = call_tool("master_setup_options", {"doctype": "Item", "company": company, "kind": "stock"})
+		self.assertIn("default_warehouse", o["stock"])  # its setting moved between v15 and v16
 		o = call_tool("master_setup_options", {"doctype": "Supplier", "company": company})
 		self.assertIn("supplier_name", [m["field"] for m in o["mandatory"]])
 		with self.assertRaisesRegex(ToolError, "only for Item"):

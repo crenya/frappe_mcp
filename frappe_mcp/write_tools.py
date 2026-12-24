@@ -248,6 +248,18 @@ def _apply(doc, values, mode="replace"):
 				doc.append(key, row)
 		for idx, row in enumerate(doc.get(key), start=1):
 			row.idx = idx
+	_keep_posting_date(doc, values)
+
+
+def _keep_posting_date(doc, values):
+	"""Invoices and stock documents set posting_date back to today on save unless "Edit Posting Date and
+	Time" is ticked, so a date the caller gave ticks it, as a user would on the form."""
+	if (
+		(values.get("posting_date") or values.get("posting_time"))
+		and "set_posting_time" not in values
+		and doc.meta.has_field("set_posting_time")
+	):
+		doc.set_posting_time = 1
 
 
 # ---------------------------------------------------------------- helpers

@@ -126,6 +126,22 @@ class TestMasker(FrappeTestCase):
 		):
 			self.assertEqual(masking.Masker((names, 4)).scrub_text(typed), masked)
 
+	def test_names_as_banks_print_them(self):
+		names = {
+			"nila electronics": ("Customer", "Nila Electronics"),
+			"al-noor trading": ("Supplier", "Al-Noor Trading"),
+		}
+		code = masking.code_for("Customer", "Nila Electronics")
+		noor = masking.code_for("Supplier", "Al-Noor Trading")
+		for line, masked in {
+			"NEFT/NILA ELECTRONICS/I356": f"NEFT/{code}/I356",
+			"IMPS-NILA ELECTRONICS-N35": f"IMPS-{code}-N35",
+			"22-12-2026,UPI-AL-NOOR TRADING-x,140.00": f"22-12-2026,UPI-{noor}-x,140.00",
+			"VANILA ELECTRONICS/1": "VANILA ELECTRONICS/1",
+			f"NEFT/{code}/I356": f"NEFT/{code}/I356",
+		}.items():
+			self.assertEqual(masking.Masker((names, 3)).scrub_text(line), masked)
+
 	def test_a_short_form_does_not_cut_a_longer_name(self):
 		names = {masking._norm("Al Noor Trading LLC"): ("Customer", "Al Noor Trading LLC")}
 		m = masking.Masker((names, 4))

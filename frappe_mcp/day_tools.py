@@ -247,10 +247,10 @@ def _payables(user, as_of):
 		_item(
 			"Accounts",
 			"payables_due",
-			_("{0} to pay suppliers this week").format(_money(totals)),
+			_("{0} to pay suppliers within 7 days").format(_money(totals)),
 			len(rows),
 			"high" if late else "medium",
-			_("Which supplier invoices are due this week or already overdue?"),
+			_("Which supplier invoices are due in the next 7 days or already overdue?"),
 			[_ref("Purchase Invoice", r.name, f"{r.supplier} · {r.name}") for r in rows],
 			_("{0} already past due").format(late) if late else None,
 			[
@@ -459,30 +459,29 @@ def _buying(user, as_of):
 
 
 def _stock(user, as_of):
-	from frappe_mcp.stock_tools import stock_reorder
+	from frappe_mcp.stock_tools import reorder_note, stock_reorder
 
 	result = stock_reorder(limit=RECORDS_PER_ITEM)
 	if not result["line_count"]:
 		return []
-	below_zero = sum(1 for r in result["rows"] if flt(r.get("projected_qty")) < 0)
 	return [
 		_item(
 			"Stock",
 			"reorder",
-			_("{0} stock lines are below their reorder level").format(result["line_count"]),
+			_("{0} stock lines need reordering").format(result["line_count"]),
 			result["line_count"],
-			"high" if below_zero else "medium",
+			"high" if result["below_zero"] else "medium",
 			_("Which items need reordering? Prepare draft material requests."),
 			[
 				_ref("Item", r["item_code"], f"{r['item_code']} · {r.get('warehouse') or ''}")
 				for r in result["rows"]
 			],
-			_("{0} already below zero").format(below_zero) if below_zero else None,
+			reorder_note(result),
 			[
 				_do(
 					_("Draft material requests"),
 					_(
-						"Prepare draft material requests for the items below their reorder level, by warehouse."
+						"Prepare draft material requests for the stock lines that need reordering, by warehouse."
 					),
 				),
 				_open(_("Stock report"), "/app/query-report/Stock Projected Qty"),

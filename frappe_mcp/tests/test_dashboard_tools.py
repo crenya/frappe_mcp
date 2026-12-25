@@ -183,7 +183,7 @@ class TestBusinessDashboard(FrappeTestCase):
 		for row in cls.invoices:
 			cls._invoice(*row)
 
-		# due in 3 days (counts), in 20 days and 2 days ago (do not)
+		# due in 3 days and 2 days ago (both count), in 20 days (does not)
 		for posting, due, rate in (
 			(t, add_days(t, 3), 321),
 			(t, add_days(t, 20), 1000),
@@ -281,8 +281,49 @@ class TestBusinessDashboard(FrappeTestCase):
 		self.assertEqual(self.delta("cards", "receivables", "overdue"), 400 + 250 + 90)
 		self.assertIsNone(_by_key(self.after["cards"])["receivables"]["previous"])
 
-	def test_payables_next_seven_days(self):
-		self.assertEqual(self.delta("cards", "payables_7d"), 321)
+	def test_payables_within_seven_days_include_past_due(self):
+		self.assertEqual(self.delta("cards", "payables_7d"), 321 + 2000)
+		self.assertIn("already past due", _by_key(self.after["cards"])["payables_7d"]["note"])
+
+	def test_today_and_dashboard_show_the_same_payables(self):
+		from frappe_mcp.day_tools import _payables
+
+		companies = frappe.get_all("Company", {"default_currency": self.currency}, pluck="name")
+		dashboards = (
+			sum(_by_key(_fresh(c)["cards"])["payables_7d"]["value"] for c in companies if c != self.company)
+			+ (_by_key(self.after["cards"])["payables_7d"]["value"])
+		)
+		due = frappe.get_all(
+			"Purchase Invoice",
+			{"docstatus": 1, "outstanding_amount": [">", 0], "due_date": ["<=", add_days(self.today, 7)]},
+			["currency", "outstanding_amount"],
+		)
+		if {r.currency for r in due} == {self.currency}:
+			self.assertEqual(
+				round(_payables("Administrator", self.today)[0]["amount"], 2), round(dashboards, 2)
+			)
+
+	def test_today_and_dashboard_count_the_same_stock_lines(self):
+		"""A line below zero with no reorder level is on both, and both say what the count is made of."""
+		from frappe_mcp.day_tools import _stock
+		from frappe_mcp.stock_tools import stock_reorder
+
+		code = "MCP Dash Short Item"
+		if not frappe.db.exists("Item", code):
+			item = frappe.copy_doc(frappe.get_doc("Item", ITEM))
+			item.update({"item_code": code, "item_name": code, "is_stock_item": 1})
+			item.insert()
+		warehouse = frappe.db.get_value("Warehouse", {"company": self.company, "is_group": 0})
+		old = _by_key(self.after["cards"])["stock_below_reorder"]["value"]
+		old_day = stock_reorder(limit=1)["line_count"]
+		bin_doc = frappe.get_doc({"doctype": "Bin", "item_code": code, "warehouse": warehouse}).insert()
+		frappe.db.set_value("Bin", bin_doc.name, "projected_qty", -3)
+		card = _by_key(_fresh(self.company)["cards"])["stock_below_reorder"]
+		day = _stock("Administrator", self.today)[0]
+		self.assertEqual((card["value"] - old, day["count"] - old_day), (1, 1))
+		self.assertIn("below zero with no reorder level set", card["note"])
+		self.assertIn("below zero with no reorder level set", day["detail"])
+		self.assertEqual(day["severity"], "high")
 
 	def test_cash_bank_from_gl(self):
 		self.assertEqual(self.delta("cards", "cash_bank"), 700)
@@ -346,7 +387,7 @@ class TestBusinessDashboard(FrappeTestCase):
 		self.assertIn("top_customers_mtd", skipped)
 		self.assertEqual([c["key"] for c in out["cards"]], ["payables_7d", "cash_bank"])
 		self.assertIn("stock_below_reorder", skipped)
-		self.assertEqual(self.delta_from(out, "payables_7d"), 321)
+		self.assertEqual(self.delta_from(out, "payables_7d"), 321 + 2000)
 		self.assertEqual(out["charts"], [])
 
 	def delta_from(self, out, key):

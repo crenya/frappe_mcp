@@ -230,6 +230,24 @@ def _below_reorder(company):
 	)
 
 
+def _lines_to_reorder(company):
+	"""Bins below their reorder level, or below zero with or without one."""
+	return int(
+		_value(
+			"""select count(distinct b.name) from `tabBin` b
+			join `tabItem` i on i.name = b.item_code
+			join `tabWarehouse` w on w.name = b.warehouse
+			left join `tabItem Reorder` r on r.parent = b.item_code and r.warehouse = b.warehouse
+				and r.parentfield = 'reorder_levels' and r.warehouse_reorder_level > 0
+			where i.disabled = 0 and i.is_stock_item = 1
+			and w.company = %(company)s and w.is_group = 0
+			and (b.projected_qty < 0 or b.projected_qty < r.warehouse_reorder_level)""",
+			company=company,
+		)
+		or 0
+	)
+
+
 def _stock_value_by_warehouse(company):
 	rows = frappe.db.sql(
 		"""select s.warehouse, sum(s.stock_value_difference) from `tabStock Ledger Entry` s
@@ -1065,15 +1083,14 @@ def _dashboard_cases(r):
 	)
 	card_case(
 		"payables_7d",
-		"What do we have to pay suppliers in the next 7 days?",
+		"What do we have to pay suppliers within 7 days, past due bills included?",
 		lambda k: k["value"],
 		lambda: _amount(
 			"""select sum(outstanding_amount) from `tabPurchase Invoice`
 			where docstatus = 1 and outstanding_amount > 0 and company = %(company)s and currency = %(cur)s
-			and due_date between %(start)s and %(end)s""",
+			and due_date <= %(end)s""",
 			company=c,
 			cur=cur,
-			start=r.as_of,
 			end=add_days(r.as_of, 7),
 		),
 	)
@@ -1095,9 +1112,9 @@ def _dashboard_cases(r):
 	)
 	card_case(
 		"stock_below_reorder",
-		"How many items are below their reorder level?",
+		"How many stock lines need reordering?",
 		lambda k: k["value"],
-		lambda: _below_reorder(c),
+		lambda: _lines_to_reorder(c),
 	)
 	cases[-1].exact = True
 

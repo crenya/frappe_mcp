@@ -151,11 +151,12 @@ DIRECTORY_SOURCES = (
 	("Lead", "Lead", ("lead_name", "company_name")),
 	("Employee", "Employee", ("employee_name",)),
 )
-MAX_NAME_WORDS = 8
+MAX_NAME_WORDS = 10
 # a word in Latin letters, or in another script with its vowel signs; the two are split where they
-# meet, so a Malayalam or Hindi ending typed onto "Al Noor Trading" does not hide the name
+# meet, so a Malayalam or Hindi ending typed onto "Al Noor Trading" does not hide the name. A dash or
+# slash also ends a word: banks write "UPI/AL NOOR TRADING/5521" and "NEFT-AL NOOR TRADING-N355"
 _WORD = re.compile(
-	r"[A-Za-z0-9\u00c0-\u024f][A-Za-z0-9_\u00c0-\u024f&'.@/-]*"
+	r"[A-Za-z0-9\u00c0-\u024f][A-Za-z0-9_\u00c0-\u024f&'.@]*"
 	r"|[^\x00-\u024f\u060c\u061b\u061f\u06d4\u0964\u0965\u2000-\u200b\u200e-\u206f\u3001\u3002\uff0c\s]+"
 )
 _directories = {}  # site -> (expires, {normalised name: (kind, name)}, longest name in words)
@@ -200,7 +201,7 @@ def _directory():
 				if not key:
 					continue
 				names.setdefault(key, (kind, value))
-				longest = max(longest, min(len(key.split()), MAX_NAME_WORDS))
+				longest = max(longest, min(len(_WORD.findall(key)), MAX_NAME_WORDS))
 	if len(_directories) > 32:
 		_directories.clear()
 	_directories[site] = (time.monotonic() + DIRECTORY_SECONDS, names, longest)
@@ -388,7 +389,7 @@ def mask_texts(texts):
 	for code, value in (frappe.cache.hgetall(CACHE_PREFIX + frappe.session.user) or {}).items():
 		if isinstance(value, str) and _distinctive(value) and _norm(value):
 			names.setdefault(_norm(value), (frappe.safe_decode(code).split("~")[0], value))
-			longest = max(longest, min(len(value.split()), MAX_NAME_WORDS))
+			longest = max(longest, min(len(_WORD.findall(value)), MAX_NAME_WORDS))
 
 	masker = Masker((names, longest))
 	out = []

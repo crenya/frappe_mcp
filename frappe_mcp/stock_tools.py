@@ -20,6 +20,18 @@ from frappe_mcp.guards import (
 from frappe_mcp.utils import jsonable, schema, sql_function
 from frappe_mcp.write_tools import READ_ANNOTATIONS
 
+REORDER_REASONS = ("below_reorder_level", "low_cover", "negative_projected")
+
+
+def reorder_note(result):
+	"""What the lines to reorder are made of, in one line. Today and the dashboard both show it."""
+	parts = []
+	if n := result["by_reason"]["below_reorder_level"]:
+		parts.append(_("{0} below their reorder level").format(n))
+	if n := result["by_reason"]["negative_projected"]:
+		parts.append(_("{0} below zero with no reorder level set").format(n))
+	return ", ".join(parts) or None
+
 
 def reorder_suggestion(bin_row, level, reorder_qty, avg_daily_out, cover_days):
 	"""(suggested_qty, reason) for one bin, mirroring ERPNext's auto re-order where a level is set."""
@@ -227,6 +239,10 @@ def stock_reorder(
 			"cover_days": cover_days,
 			"rows": rows[:limit],
 			"line_count": len(rows),
+			"by_reason": {
+				reason: sum(1 for r in rows if r["reason"] == reason) for reason in REORDER_REASONS
+			},
+			"below_zero": sum(1 for r in rows if flt(r["projected_qty"]) < 0),
 			"by_material_request_type": by_type,
 			"items_with_reorder_levels": len({i for i, _w in levels}),
 			"truncated": len(bins) >= MAX_SCANNED or len(levels) >= MAX_SCANNED,

@@ -11,7 +11,7 @@ import calendar
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, flt, get_first_day, getdate
+from frappe.utils import add_days, flt, fmt_money, get_first_day, getdate
 
 from frappe_mcp.basis import answer_basis
 from frappe_mcp.business_tools import MAX_SCANNED, _as_of, readable_fields, receivables_summary
@@ -297,6 +297,7 @@ def _receivables(company, as_of, currency, out, skipped):
 
 
 def _payables(company, as_of, currency, out, skipped):
+	"""What must be paid by a week from now: past due bills count too, as in Today."""
 	try:
 		meta = _need("Purchase Invoice", ["outstanding_amount", "due_date", "currency"])
 	except _Skip as e:
@@ -307,17 +308,23 @@ def _payables(company, as_of, currency, out, skipped):
 		["company", "=", company],
 		["currency", "=", currency],
 		["outstanding_amount", ">", 0],
-		["due_date", "between", [str(as_of), str(add_days(as_of, 7))]],
+		["due_date", "<=", str(add_days(as_of, 7))],
 	]
+	past_due = _sum(
+		"Purchase Invoice", meta, [*filters[:-1], ["due_date", "<", str(as_of)]], "outstanding_amount"
+	)
 	out["cards"].append(
 		_card(
 			"payables_7d",
-			_("Payables due in 7 days"),
+			_("To pay within 7 days"),
 			_sum("Purchase Invoice", meta, filters, "outstanding_amount"),
 			currency,
 			"",
 			"down",
 			answer_basis(meta, filters),
+			note=_("{0} already past due").format(fmt_money(past_due, currency=currency))
+			if past_due
+			else None,
 		)
 	)
 
@@ -385,25 +392,25 @@ def _stock(company, as_of, out, skipped):
 	except _Skip as e:
 		skipped.append({"key": "stock_below_reorder", "reason": str(e)})
 		return
-	from frappe_mcp.stock_tools import stock_reorder
+	from frappe_mcp.stock_tools import reorder_note, stock_reorder
 
-	result = stock_reorder(company=company, as_of=as_of, limit=MAX_SCANNED)
-	count = sum(1 for r in result["rows"] if r["reason"] == "below_reorder_level")
+	result = stock_reorder(company=company, as_of=as_of, limit=1)
+	count = result["line_count"]
 	basis = answer_basis(meta, [], total=count)
 	basis["filters"] = [
-		_("projected stock below the item's reorder level"),
+		_("projected stock below the item's reorder level, or below zero"),
 		_("warehouses of {0}").format(company),
 	]
 	out["cards"].append(
 		_card(
 			"stock_below_reorder",
-			_("Stock below reorder level"),
+			_("Stock lines to reorder"),
 			count,
 			"",
 			"",
 			"down",
 			basis,
-			note=_("partial: too many bins to scan") if result["truncated"] else None,
+			note=_("partial: too many bins to scan") if result["truncated"] else reorder_note(result),
 		)
 	)
 

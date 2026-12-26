@@ -1,4 +1,4 @@
-import{r}from"./main-BU_m59DQ.js";var t=30,n=5,e=1400,i=40;async function a(){let t=await r(()=>import(`./pdf-i3vkFr9h.js`),[]),n=await r(()=>import(`./pdf.worker.min-CIMDPWVE.js`),[]);return t.GlobalWorkerOptions.workerSrc=n.default,t}async function o(r){let o=await(await a()).getDocument({data:new Uint8Array(await r.arrayBuffer())}).promise,s=Math.min(o.numPages,t),c=[];for(let r=1;r<=s;r++){let t=(await(await o.getPage(r)).getTextContent()).items.map(r=>`str`in r?r.str+(r.hasEOL?`
+import{r}from"./main-4ZSSVKT5.js";var t=30,n=5,e=1400,i=40;async function a(){let t=await r(()=>import(`./pdf-i3vkFr9h.js`),[]),n=await r(()=>import(`./pdf.worker.min-CIMDPWVE.js`),[]);return t.GlobalWorkerOptions.workerSrc=n.default,t}async function o(r){let o=await(await a()).getDocument({data:new Uint8Array(await r.arrayBuffer())}).promise,s=Math.min(o.numPages,t),c=[];for(let r=1;r<=s;r++){let t=(await(await o.getPage(r)).getTextContent()).items.map(r=>`str`in r?r.str+(r.hasEOL?`
 `:` `):``).join(``).trim();c.push(t)}let l=o.numPages>s?` (first ${s} of ${o.numPages} pages)`:``;if(c.join(``).length>=i){let t=c.map((r,t)=>`--- page ${t+1} ---
 ${r}`).join(`
 

@@ -31,6 +31,7 @@ CONFIRM_TOOLS = {
 	),
 	"delete_document": ("Delete", "This removes it for good."),
 	"book_bank_lines": ("Book", "This posts the bills, payments and journal entries they need."),
+	"save_rows": ("Save", "This changes or adds a record for each of them."),
 }
 KEY = "confirm"
 TTL_SECONDS = 600
@@ -70,6 +71,8 @@ def applies(settings, name, params, stateless):
 		return False
 	if name == "book_bank_lines" and not (params.get("arguments") or {}).get("submit"):
 		return False  # drafts
+	if name == "save_rows" and not (params.get("arguments") or {}).get("apply"):
+		return False  # only checks
 	return not (name != "delete_document" and settings.get("write_mode") == "Drafts Only")
 
 
@@ -166,9 +169,20 @@ def _bank_lines(arguments):
 	)
 
 
+def _sheet_rows(arguments):
+	rows = arguments.get("rows")
+	return (
+		_("{0} rows to {1}").format(len(rows), arguments.get("doctype"))
+		if isinstance(rows, list) and rows
+		else None
+	)
+
+
 def _subject(name, arguments):
 	if name == "book_bank_lines":
 		return _bank_lines(arguments)
+	if name == "save_rows":
+		return _sheet_rows(arguments)
 	return _summary(arguments.get("doctype"), arguments.get("name"))
 
 
@@ -223,8 +237,8 @@ def answer(params, user, name, arguments):
 
 def declined(name, arguments):
 	verb = _(CONFIRM_TOOLS[name][0])
-	if name == "book_bank_lines":
-		return _("Not done: the user chose not to {0} {1}.").format(verb.lower(), _bank_lines(arguments))
+	if name in ("book_bank_lines", "save_rows"):
+		return _("Not done: the user chose not to {0} {1}.").format(verb.lower(), _subject(name, arguments))
 	return _("Not done: the user chose not to {0} {1} {2}.").format(
 		verb.lower(), arguments.get("doctype"), arguments.get("name")
 	)

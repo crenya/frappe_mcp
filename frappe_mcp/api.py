@@ -151,6 +151,8 @@ INSTRUCTIONS = (
 	"used. Ask only what the records cannot tell and a mistake would be costly, all in one message, each with "
 	"your suggested answer; never ask again what this conversation already answered. When a result carries "
 	"not_set, the document is saved: go on. When it carries settlement, act on it before you finish. "
+	"To update or add many records from a sheet, call save_rows with the rows (first without apply, then, once "
+	"the user agrees to the counts, with apply true), never one update_document per row. "
 	"To allocate a payment or advance that is already submitted to an invoice, call allocate_payment (list, then "
 	"allocate); never cancel the payment or look for a button for it. "
 	"When a field is read-only, do not try to write it: find the ERPNext tool or document that sets it. "

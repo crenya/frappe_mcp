@@ -76,6 +76,7 @@ from frappe_mcp.profit_tools import PROFIT_TOOLS
 from frappe_mcp.receivable_tools import RECEIVABLE_TOOLS
 from frappe_mcp.report_delivery import DELIVERY_TOOLS
 from frappe_mcp.report_pdf import REPORT_FILE_TOOLS
+from frappe_mcp.row_tools import ROW_TOOLS
 from frappe_mcp.sales_tools import SALES_TOOLS
 from frappe_mcp.search_tools import SEARCH_TOOLS
 from frappe_mcp.settings import get_settings
@@ -902,6 +903,7 @@ TOOLS.update(COMPARE_TOOLS)
 TOOLS.update(COMPLIANCE_TOOLS)
 TOOLS.update(BANK_TOOLS)
 TOOLS.update(BANK_BOOK_TOOLS)
+TOOLS.update(ROW_TOOLS)
 TOOLS.update(ALLOCATE_TOOLS)
 TOOLS.update(CASH_FLOW_TOOLS)
 TOOLS.update(VALUATION_TOOLS)

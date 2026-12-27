@@ -4,10 +4,14 @@
 import frappe
 from frappe.model.document import Document
 
+from frappe_mcp.frappe_updates import frappe_update
+
 
 class MCPSettings(Document):
 	def onload(self):
 		self.set_onload("core_mcp", core_mcp_enabled())
+		if "System Manager" in frappe.get_roles():
+			self.set_onload("frappe_update", frappe_update())
 
 
 def core_mcp_enabled():

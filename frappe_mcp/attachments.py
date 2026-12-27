@@ -23,7 +23,7 @@ import secrets
 import frappe
 from frappe import _
 
-from frappe_mcp import audit
+from frappe_mcp import audit, pdf_worker
 from frappe_mcp.guards import ToolError, check_doctype, check_write_access
 from frappe_mcp.settings import get_settings
 from frappe_mcp.utils import jsonable, schema
@@ -33,15 +33,8 @@ MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_TEXT_CHARS = 100_000
 MAX_PDF_PAGES = 30
 MAX_IMAGES = 5
-MAX_IMAGE_SIDE = 2000
 MAX_SHEET_ROWS = 500
-IMAGE_TYPES = {
-	".png": "image/png",
-	".jpg": "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif": "image/gif",
-	".webp": "image/webp",
-}
+IMAGE_TYPES = pdf_worker.IMAGE_TYPES
 TEXT_TYPES = {".txt", ".csv", ".tsv", ".json", ".xml", ".md", ".html", ".htm", ".eml"}
 # below this many characters a PDF is treated as scanned (no text layer)
 MIN_PDF_TEXT = 20
@@ -102,73 +95,55 @@ def _raw_bytes(doc):
 		return f.read()
 
 
-def _page_range(pages, count):
+def _page_range(pages):
+	"""'3' or '2-5' as (first, last); (1, None) for all of them."""
 	if not pages:
-		return list(range(min(count, MAX_PDF_PAGES)))
+		return 1, None
 	try:
 		start, _sep, end = str(pages).partition("-")
 		first, last = int(start), int(end or start)
 	except ValueError:
 		raise ToolError(_("pages must look like '3' or '2-5'"))
-	if first < 1 or last < first or first > count:
-		raise ToolError(_("pages out of range: the PDF has {0} page(s)").format(count))
-	last = min(last, count, first + MAX_PDF_PAGES - 1)
-	return list(range(first - 1, last))
+	if first < 1 or last < first:
+		raise ToolError(_("pages must look like '3' or '2-5'"))
+	return first, last
 
 
 def _image_block(data, mime):
 	"""An MCP image content block, scaled down (and re-encoded as JPEG) when large."""
-	from PIL import Image
-
 	try:
-		with Image.open(io.BytesIO(data)) as img:
-			if max(img.size) > MAX_IMAGE_SIDE or len(data) > 1024 * 1024:
-				img.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
-				out = io.BytesIO()
-				img.convert("RGB").save(out, format="JPEG", quality=85)
-				data, mime = out.getvalue(), "image/jpeg"
+		data, mime = pdf_worker.shrink_image(data, mime)
 	except Exception:
 		raise ToolError(_("The image could not be read"))
 	return {"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime}
 
 
 def _read_pdf(content, pages):
-	from pypdf import PdfReader
-
-	try:
-		reader = PdfReader(io.BytesIO(content))
-		if reader.is_encrypted and not reader.decrypt(""):
-			raise ToolError(_("The PDF is password protected"))
-		count = len(reader.pages)
-	except ToolError:
-		raise
-	except Exception:
+	first, last = _page_range(pages)
+	read = pdf_worker.read(
+		content,
+		first=first,
+		last=last,
+		max_pages=MAX_PDF_PAGES,
+		max_chars=MAX_TEXT_CHARS,
+		min_text=MIN_PDF_TEXT,
+		max_images=MAX_IMAGES,
+	)
+	error = read.get("error")
+	if error == "password":
+		raise ToolError(_("The PDF is password protected"))
+	if error == "range":
+		raise ToolError(_("pages out of range: the PDF has {0} page(s)").format(read["page_count"]))
+	if error == "limit":
+		raise ToolError(
+			_("The PDF takes too much memory or time to read. Try fewer pages, or a smaller file.")
+		)
+	if error:
 		raise ToolError(_("The PDF could not be read"))
 
-	selected = _page_range(pages, count)
-	texts, used = [], 0
-	for i in selected:
-		try:
-			text = reader.pages[i].extract_text() or ""
-		except Exception:
-			text = ""
-		text = text[: max(0, MAX_TEXT_CHARS - used)]
-		used += len(text)
-		texts.append({"page": i + 1, "text": text})
-	result = {"kind": "pdf", "page_count": count, "pages": texts, "truncated": used >= MAX_TEXT_CHARS}
-
-	if sum(len(t["text"].strip()) for t in texts) < MIN_PDF_TEXT:
-		# scanned PDF: hand over the page scans for the model to read
-		images = []
-		for i in selected:
-			for image in reader.pages[i].images:
-				if len(images) >= MAX_IMAGES:
-					break
-				mime = IMAGE_TYPES.get(os.path.splitext(image.name or "")[1].lower(), "image/png")
-				try:
-					images.append(_image_block(image.data, mime))
-				except ToolError:
-					continue
+	images = read.pop("images", None)
+	result = {"kind": "pdf", **read}
+	if images is not None:
 		result["scanned"] = True
 		result["note"] = (
 			_("No text layer: the page scans are attached as images ({0}).").format(len(images))
@@ -176,7 +151,7 @@ def _read_pdf(content, pages):
 			else _("No text layer and no page images could be extracted.")
 		)
 		if images:
-			result["_content"] = images
+			result["_content"] = [{"type": "image", **image} for image in images]
 	return result
 
 

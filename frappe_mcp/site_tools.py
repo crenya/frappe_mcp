@@ -10,6 +10,7 @@ import frappe
 from frappe import _
 from frappe.utils import today
 
+from frappe_mcp.frappe_updates import frappe_update
 from frappe_mcp.guards import is_blocked
 from frappe_mcp.utils import jsonable, schema
 from frappe_mcp.write_tools import READ_ANNOTATIONS
@@ -92,6 +93,8 @@ def site_info():
 	}
 	if "System Manager" in roles:
 		info["access_rule_warnings"] = _access_rule_warnings()
+		if update := frappe_update():
+			info["frappe_update"] = update
 	return jsonable(info)
 
 
@@ -128,7 +131,7 @@ SITE_TOOLS = {
 			"Compliance, Lending, Healthcare, Education, LMS, ...), the companies the user may read with "
 			"currency, their default company and the current financial year. For a System Manager it "
 			"also lists access_rule_warnings: installed apps' access rules that refuse everyone on this "
-			"Frappe version."
+			"Frappe version, and frappe_update when Frappe misses security fixes: tell them once."
 		),
 		"inputSchema": schema({}),
 	},

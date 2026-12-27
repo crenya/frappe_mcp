@@ -1,6 +1,7 @@
 """Confirm before posting (MCP 2026-07-28 elicitation): a submit, cancel or delete asks the user first when the
 client can show a form; the signed state ties the answer to the user, tool and document."""
 
+import base64
 import json
 import time
 from unittest.mock import patch
@@ -104,7 +105,11 @@ class TestConfirmInClient(FrappeTestCase):
 	def test_tampered_or_expired_state_asks_again(self):
 		asked = self._ask()
 		raw, mac = asked["requestState"].split(".")
-		forged = {**asked, "requestState": raw + "x." + mac}
+		# change what it says: Python before 3.13 ignores a character added after the padding
+		payload = json.loads(base64.urlsafe_b64decode(raw))
+		payload["exp"] += 3600
+		changed = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+		forged = {**asked, "requestState": base64.urlsafe_b64encode(changed).decode() + "." + mac}
 		self.assertEqual(
 			self._reply(forged, {"action": "accept", "content": {confirm.KEY: True}})["resultType"],
 			"input_required",

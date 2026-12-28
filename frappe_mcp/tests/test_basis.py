@@ -4,6 +4,7 @@ from urllib.parse import parse_qs, urlparse
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from frappe_mcp.basis import answer_basis
 from frappe_mcp.tools import call_tool
 
 
@@ -49,3 +50,32 @@ class TestAnswerBasis(FrappeTestCase):
 		res = call_tool("search_documents", {"doctype": "ToDo", "limit": 1})
 		self.assertEqual(res["basis"]["filters"], [])
 		self.assertEqual(res["basis"]["open"], "/app/todo")
+
+	def test_a_docstatus_filter_says_which_documents_it_keeps(self):
+		# a list of statuses used to stop the whole search, and "!=" named the ones that were left out
+		meta = frappe.get_meta("ToDo")
+		for op, value, words in (
+			("=", 0, "drafts only"),
+			("=", "1", "submitted only"),
+			("in", [0, 1], "drafts and submitted"),
+			("in", "0,1", "drafts and submitted"),
+			("in", [1], "submitted only"),
+			("not in", [2], "drafts and submitted"),
+			("!=", 2, "drafts and submitted"),
+			("<", 2, "drafts and submitted"),
+			(">", 0, "submitted and cancelled"),
+			("between", [0, 1], "drafts and submitted"),
+			("in", [0, 1, 2], "drafts, submitted and cancelled"),
+			("=", 7, "docstatus is 7"),
+			("in", [], "docstatus is one of "),
+			("is", "set", "docstatus is set"),
+		):
+			with self.subTest(op=op, value=value):
+				basis = answer_basis(meta, [["docstatus", op, value]])
+				self.assertEqual(basis["filters"], [words])
+
+	def test_search_with_a_list_of_statuses_answers(self):
+		filters = [["docstatus", "in", [0, 1]], ["description", "like", "_mcp basis%"]]
+		res = call_tool("search_documents", {"doctype": "ToDo", "filters": filters})
+		self.assertEqual(res["basis"]["total"], 3)
+		self.assertIn("drafts and submitted", res["basis"]["filters"])

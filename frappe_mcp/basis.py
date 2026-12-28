@@ -33,6 +33,30 @@ def _rows(filters):
 	return [list(f) for f in filters]
 
 
+def _kept_statuses(op, value) -> list[str]:
+	"""Which of drafts, submitted and cancelled a docstatus filter lets through; [] when it cannot be told."""
+	if isinstance(value, str):
+		value = value.split(",")
+	try:
+		given = [int(v) for v in (value if isinstance(value, list | tuple) else [value])]
+	except (TypeError, ValueError):
+		return []
+	if not given:
+		return []
+	keeps = {
+		"=": lambda s: s == given[0],
+		"!=": lambda s: s != given[0],
+		">": lambda s: s > given[0],
+		"<": lambda s: s < given[0],
+		">=": lambda s: s >= given[0],
+		"<=": lambda s: s <= given[0],
+		"in": lambda s: s in given,
+		"not in": lambda s: s not in given,
+		"between": lambda s: given[0] <= s <= given[-1],
+	}.get(str(op).lower())
+	return [name for s, name in enumerate(("drafts", "submitted", "cancelled")) if keeps and keeps(s)]
+
+
 def _words(meta, row) -> str:
 	*table, field, op, value = row
 	m = frappe.get_meta(table[0]) if table and table[0] != meta.name else meta
@@ -41,8 +65,8 @@ def _words(meta, row) -> str:
 		if m.get_field(field) or field in ("name", "owner", "creation", "modified")
 		else field
 	)
-	if field == "docstatus":
-		return {0: "drafts only", 1: "submitted only", 2: "cancelled only"}.get(value, f"status {value}")
+	if field == "docstatus" and (kept := _kept_statuses(op, value)):
+		return f"{kept[0]} only" if len(kept) == 1 else f"{', '.join(kept[:-1])} and {kept[-1]}"
 	if isinstance(value, list | tuple):
 		value = " and ".join(map(str, value)) if op == "between" else ", ".join(map(str, value))
 	if op == "is":

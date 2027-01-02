@@ -4,6 +4,7 @@
 import frappe
 from frappe.model.document import Document
 
+from frappe_mcp.access_check import users_without_access
 from frappe_mcp.frappe_updates import frappe_update
 
 
@@ -12,6 +13,7 @@ class MCPSettings(Document):
 		self.set_onload("core_mcp", core_mcp_enabled())
 		if "System Manager" in frappe.get_roles():
 			self.set_onload("frappe_update", frappe_update())
+			self.set_onload("no_access", users_without_access(self) if self.enabled else None)
 
 
 def core_mcp_enabled():

@@ -153,6 +153,8 @@ INSTRUCTIONS = (
 	"not_set, the document is saved: go on. When it carries settlement, act on it before you finish. "
 	"To update or add many records from a sheet, call save_rows with the rows (first without apply, then, once "
 	"the user agrees to the counts, with apply true), never one update_document per row. "
+	"The result's change_id undoes that change with undo_rows for 30 days: when the user says it was wrong, check "
+	"with undo_rows first, then apply. "
 	"To allocate a payment or advance that is already submitted to an invoice, call allocate_payment (list, then "
 	"allocate); never cancel the payment or look for a button for it. "
 	"When a field is read-only, do not try to write it: find the ERPNext tool or document that sets it. "

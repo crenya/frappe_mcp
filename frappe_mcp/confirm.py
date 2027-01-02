@@ -32,6 +32,7 @@ CONFIRM_TOOLS = {
 	"delete_document": ("Delete", "This removes it for good."),
 	"book_bank_lines": ("Book", "This posts the bills, payments and journal entries they need."),
 	"save_rows": ("Save", "This changes or adds a record for each of them."),
+	"undo_rows": ("Undo", "This puts the earlier values back and deletes the records that were added."),
 }
 KEY = "confirm"
 TTL_SECONDS = 600
@@ -71,7 +72,7 @@ def applies(settings, name, params, stateless):
 		return False
 	if name == "book_bank_lines" and not (params.get("arguments") or {}).get("submit"):
 		return False  # drafts
-	if name == "save_rows" and not (params.get("arguments") or {}).get("apply"):
+	if name in ("save_rows", "undo_rows") and not (params.get("arguments") or {}).get("apply"):
 		return False  # only checks
 	return not (name != "delete_document" and settings.get("write_mode") == "Drafts Only")
 
@@ -183,6 +184,10 @@ def _subject(name, arguments):
 		return _bank_lines(arguments)
 	if name == "save_rows":
 		return _sheet_rows(arguments)
+	if name == "undo_rows":
+		from frappe_mcp.undo_tools import describe_change
+
+		return describe_change(arguments.get("change_id"))
 	return _summary(arguments.get("doctype"), arguments.get("name"))
 
 
@@ -237,7 +242,7 @@ def answer(params, user, name, arguments):
 
 def declined(name, arguments):
 	verb = _(CONFIRM_TOOLS[name][0])
-	if name in ("book_bank_lines", "save_rows"):
+	if name in ("book_bank_lines", "save_rows", "undo_rows"):
 		return _("Not done: the user chose not to {0} {1}.").format(verb.lower(), _subject(name, arguments))
 	return _("Not done: the user chose not to {0} {1} {2}.").format(
 		verb.lower(), arguments.get("doctype"), arguments.get("name")

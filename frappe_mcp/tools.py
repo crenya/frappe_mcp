@@ -86,6 +86,7 @@ from frappe_mcp.summary_tools import SUMMARY_TOOLS
 from frappe_mcp.support_tools import SUPPORT_TOOLS
 from frappe_mcp.tax_tools import TAX_TOOLS
 from frappe_mcp.tds_tools import TDS_TOOLS
+from frappe_mcp.undo_tools import UNDO_TOOLS
 from frappe_mcp.utils import jsonable, schema, sql_function
 from frappe_mcp.valuation_tools import VALUATION_TOOLS
 from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
@@ -904,6 +905,7 @@ TOOLS.update(COMPLIANCE_TOOLS)
 TOOLS.update(BANK_TOOLS)
 TOOLS.update(BANK_BOOK_TOOLS)
 TOOLS.update(ROW_TOOLS)
+TOOLS.update(UNDO_TOOLS)
 TOOLS.update(ALLOCATE_TOOLS)
 TOOLS.update(CASH_FLOW_TOOLS)
 TOOLS.update(VALUATION_TOOLS)

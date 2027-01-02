@@ -30,6 +30,7 @@ CONFIRM_TOOLS = {
 		"This reverses its ledger and stock entries; documents made from it may need cancelling first.",
 	),
 	"delete_document": ("Delete", "This removes it for good."),
+	"decide_approval": ("Decide", "This takes the decision; it may also submit the document."),
 	"workflow_action": (
 		"Move on",
 		"This takes the workflow action; it may also submit or cancel the document.",
@@ -193,7 +194,7 @@ def _subject(name, arguments):
 
 		return describe_change(arguments.get("change_id"))
 	summary = _summary(arguments.get("doctype"), arguments.get("name"))
-	if summary and name == "workflow_action":
+	if summary and name in ("workflow_action", "decide_approval"):
 		return f"{summary}: {arguments.get('action')}"
 	return summary
 

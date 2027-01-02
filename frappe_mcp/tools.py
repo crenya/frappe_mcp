@@ -16,6 +16,7 @@ from frappe_mcp import report_defaults, safety
 from frappe_mcp.actions import ACTION_TOOLS
 from frappe_mcp.agent_tasks import AGENT_TASK_TOOLS
 from frappe_mcp.allocate_tools import ALLOCATE_TOOLS
+from frappe_mcp.approval_tools import APPROVAL_TOOLS
 from frappe_mcp.apps import APP_MAP_TOOLS, app_tools
 from frappe_mcp.attachments import ATTACHMENT_TOOLS
 from frappe_mcp.attendance_tools import ATTENDANCE_TOOLS
@@ -908,6 +909,7 @@ TOOLS.update(BANK_BOOK_TOOLS)
 TOOLS.update(ROW_TOOLS)
 TOOLS.update(UNDO_TOOLS)
 TOOLS.update(WORKFLOW_TOOLS)
+TOOLS.update(APPROVAL_TOOLS)
 TOOLS.update(ALLOCATE_TOOLS)
 TOOLS.update(CASH_FLOW_TOOLS)
 TOOLS.update(VALUATION_TOOLS)

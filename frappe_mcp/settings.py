@@ -23,6 +23,7 @@ DEFAULT_BLOCKED = [
 	# this app
 	"MCP Settings",
 	"MCP Request Log",
+	"MCP Phone",
 	"MCP Bulk Change",
 	"MCP Playbook",
 	"MCP Digest",

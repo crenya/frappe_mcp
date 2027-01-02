@@ -138,6 +138,13 @@
    "description": "Names of customers, suppliers, leads, contacts and employees, emails, phone numbers, tax IDs, addresses and bank account numbers are replaced by codes (Customer~K7Q2MX) before a tool result reaches the AI model, and turned back into the real values when the AI uses them. When the client asks: only for apps that request it (the crenyaMCP app does, and shows the real names to the user). Always: for every app; apps that cannot turn the codes back show the codes to the user."
   },
   {
+   "fieldname": "allow_phone_notifications",
+   "fieldtype": "Check",
+   "label": "Allow Phone Notifications",
+   "default": "1",
+   "description": "Users of the crenyaMCP phone app can be notified when an approval waits for them or a number they follow passes its level. Each user turns it on for their own phone. The site tells crenya's server (api.crenya.ai) only which phone to ring, the kind and a count: no names, amounts or document numbers leave the site."
+  },
+  {
    "fieldname": "max_document_amount",
    "fieldtype": "Currency",
    "label": "Max Document Amount",
@@ -231,7 +238,7 @@
  "actions": [],
  "links": [],
  "creation": "2026-10-16 10:00:00.000000",
- "modified": "2026-12-24 15:00:00.000000",
+ "modified": "2027-01-02 12:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "modified",
  "sort_order": "DESC",
@@ -263,6 +270,7 @@
   "seeded_write_blocked",
   "privacy_section",
   "mask_personal_data",
+  "allow_phone_notifications",
   "desk_chat_section",
   "desk_chat",
   "keep_flow",

@@ -89,6 +89,7 @@ from frappe_mcp.tds_tools import TDS_TOOLS
 from frappe_mcp.undo_tools import UNDO_TOOLS
 from frappe_mcp.utils import jsonable, schema, sql_function
 from frappe_mcp.valuation_tools import VALUATION_TOOLS
+from frappe_mcp.workflow_tools import WORKFLOW_TOOLS
 from frappe_mcp.write_tools import READ_ANNOTATIONS, WRITE_TOOLS
 
 MAX_LISTED = 300
@@ -906,6 +907,7 @@ TOOLS.update(BANK_TOOLS)
 TOOLS.update(BANK_BOOK_TOOLS)
 TOOLS.update(ROW_TOOLS)
 TOOLS.update(UNDO_TOOLS)
+TOOLS.update(WORKFLOW_TOOLS)
 TOOLS.update(ALLOCATE_TOOLS)
 TOOLS.update(CASH_FLOW_TOOLS)
 TOOLS.update(VALUATION_TOOLS)

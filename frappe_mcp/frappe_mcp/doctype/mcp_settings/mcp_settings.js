@@ -13,7 +13,10 @@ frappe.ui.form.on("MCP Settings", {
 				__(
 					"Frappe's own MCP server is also on for this site. It follows each user's permissions, but not this page: hidden personal data, blocked DocTypes, write limits and the request log do not apply to it, and an AI app that signed in here can use it too. To allow only crenyaMCP, turn off Enable MCP in {0} (AI Agents tab).",
 					[link]
-				)
+				) +
+					`<div class="mt-2"><button type="button" class="btn btn-xs btn-default" data-mcp-core-off>${__(
+						"Turn off Frappe's MCP server"
+					)}</button></div>`
 			);
 		}
 		if (no_access) notices.push(no_access_notice(no_access));
@@ -25,10 +28,24 @@ frappe.ui.form.on("MCP Settings", {
 		);
 		// the notice's own buttons; the intro is redrawn with every refresh
 		const $intro = $(frm.layout.wrapper).find(".form-message-container, .form-message");
+		$intro.find("[data-mcp-core-off]").on("click", () => turn_off_core_mcp(frm));
 		$intro.find("[data-mcp-show]").on("click", () => show_users_without_access(no_access));
 		$intro.find("[data-mcp-add]").on("click", () => add_allowed_roles(frm, no_access.add_roles));
 	},
 });
+
+function turn_off_core_mcp(frm) {
+	frappe.confirm(
+		__(
+			"AI apps connected straight to Frappe's MCP server will stop working. crenyaMCP and everything connected to it keep working. Turn it off?"
+		),
+		() =>
+			frappe.xcall("frappe_mcp.frappe_mcp.doctype.mcp_settings.mcp_settings.turn_off_core_mcp").then(() => {
+				frappe.show_alert({ message: __("Frappe's MCP server is off"), indicator: "green" });
+				frm.reload_doc();
+			})
+	);
+}
 
 const bold_list = (names) => names.map((n) => `<b>${frappe.utils.escape_html(n)}</b>`).join(", ");
 

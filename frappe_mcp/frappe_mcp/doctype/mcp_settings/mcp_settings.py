@@ -21,3 +21,16 @@ def core_mcp_enabled():
 	if not frappe.get_meta("System Settings").has_field("enable_mcp"):
 		return False
 	return bool(frappe.db.get_single_value("System Settings", "enable_mcp"))
+
+
+@frappe.whitelist(methods=["POST"])
+def turn_off_core_mcp():
+	"""Turn off Frappe's own MCP server, as its switch in System Settings does, for a System Manager."""
+	frappe.only_for("System Manager")
+	if not core_mcp_enabled():
+		return
+	settings = frappe.get_doc("System Settings")
+	settings.enable_mcp = 0
+	# a language or time zone never filled in must not stand in the way of this one switch
+	settings.flags.ignore_mandatory = True
+	settings.save()

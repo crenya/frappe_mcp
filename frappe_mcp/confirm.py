@@ -30,6 +30,10 @@ CONFIRM_TOOLS = {
 		"This reverses its ledger and stock entries; documents made from it may need cancelling first.",
 	),
 	"delete_document": ("Delete", "This removes it for good."),
+	"workflow_action": (
+		"Move on",
+		"This takes the workflow action; it may also submit or cancel the document.",
+	),
 	"book_bank_lines": ("Book", "This posts the bills, payments and journal entries they need."),
 	"save_rows": ("Save", "This changes or adds a record for each of them."),
 	"undo_rows": ("Undo", "This puts the earlier values back and deletes the records that were added."),
@@ -188,7 +192,10 @@ def _subject(name, arguments):
 		from frappe_mcp.undo_tools import describe_change
 
 		return describe_change(arguments.get("change_id"))
-	return _summary(arguments.get("doctype"), arguments.get("name"))
+	summary = _summary(arguments.get("doctype"), arguments.get("name"))
+	if summary and name == "workflow_action":
+		return f"{summary}: {arguments.get('action')}"
+	return summary
 
 
 def ask(user, name, arguments):

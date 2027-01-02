@@ -295,6 +295,7 @@ doc_events = {
 		"validate": "frappe_mcp.safety.validate",
 		"before_submit": "frappe_mcp.safety.before_submit",
 		"before_cancel": "frappe_mcp.safety.before_cancel",
+		"before_update_after_submit": "frappe_mcp.safety.check_workflow",
 	},
 }
 

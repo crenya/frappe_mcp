@@ -424,6 +424,7 @@ def update_document(*, doctype, name, values, child_tables_mode="replace"):
 		clean = _clean_values(meta, values, doc=doc, submitted=doc.docstatus == 1, dropped=dropped)
 		if not clean:
 			raise ToolError(_("values must contain at least one field to change"))
+		safety.check_workflow_values(doc, clean)
 		_apply(doc, clean, child_tables_mode)
 		check_document_references(meta, doc)
 		doc.save()

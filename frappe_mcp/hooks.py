@@ -252,6 +252,7 @@ after_migrate = "frappe_mcp.install.after_migrate"
 default_log_clearing_doctypes = {
 	"MCP Request Log": 30,
 	"MCP Agent Run": 90,
+	"MCP Bulk Change": 30,
 }
 
 # Translation

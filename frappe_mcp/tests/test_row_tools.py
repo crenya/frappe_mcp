@@ -57,6 +57,7 @@ class TestSaveRows(FrappeTestCase):
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
+		frappe.db.delete("MCP Bulk Change", {"reference_doctype": DT})  # _drop commits
 		_drop()
 		super().tearDownClass()
 
@@ -105,6 +106,106 @@ class TestSaveRows(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value(DT, self.a, "mobile_no"), "+91 98470 12345")
 		self.assertEqual(self._save(rows, apply=True)["counts"]["unchanged"], 2)
 		self.assertTrue(frappe.db.exists("MCP Request Log", {"reference_name": self.a}))
+
+	def _undo(self, change_id, **kw):
+		return call_tool("undo_rows", {"change_id": change_id, **kw})
+
+	def test_undo_puts_values_back_and_deletes_what_was_added(self):
+		frappe.db.set_value(DT, self.a, {"class": "11", "fee": 50, "joined": "2026-01-05"})
+		rows = [
+			{"mobile_no": "9847012345", "class": "12", "fee": 100, "joined": "2026-12-01"},
+			{"mobile_no": "9847054321", "class": "12"},
+			{"mobile_no": "9333333333", "class": "12", "student": "New"},
+		]
+		self.assertNotIn("change_id", self._save(rows, mode="both"))
+		change = self._save(rows, mode="both", apply=True)["change_id"]
+		self.assertEqual(frappe.db.count(DT), 3)
+		out = self._undo(change)
+		self.assertEqual((out["counts"], out["applied"]), ({"restored": 2, "deleted": 1}, False))
+		self.assertEqual(self._class(self.a), "12")
+		out = self._undo(change, apply=True)
+		self.assertEqual((out["counts"], out["records_left"]), ({"restored": 2, "deleted": 1}, 0))
+		a = frappe.db.get_value(DT, self.a, ["class", "fee", "joined"], as_dict=True)
+		self.assertEqual((a["class"], a.fee, str(a.joined)), ("11", 50, "2026-01-05"))
+		self.assertFalse(self._class(self.b))
+		self.assertEqual(frappe.db.count(DT), 2)
+		self.assertEqual(frappe.db.get_value("MCP Bulk Change", {"change_id": change}, "status"), "Undone")
+		self.assertEqual(self._undo(change, apply=True)["counts"], {})
+
+	def test_undo_leaves_what_someone_changed_since(self):
+		rows = [
+			{"mobile_no": "9847012345", "class": "12"},
+			{"mobile_no": "9847054321", "class": "12"},
+			{"mobile_no": "9333333333", "class": "12", "student": "New"},
+		]
+		change = self._save(rows, mode="both", apply=True)["change_id"]
+		doc = frappe.get_doc(DT, self.a)
+		doc.set("class", "11")
+		doc.save()
+		new = frappe.get_doc(DT, {"mobile_no": "9333333333"})
+		new.student = "Edited"
+		new.save()
+		for apply in (False, True):
+			out = self._undo(change, apply=apply)
+			self.assertEqual(out["counts"], {"restored": 1, "changed_since": 2})
+		self.assertEqual(self._class(self.a), "11")
+		self.assertTrue(frappe.db.exists(DT, new.name))
+		self.assertEqual(
+			frappe.db.get_value("MCP Bulk Change", {"change_id": change}, "status"), "Partly Undone"
+		)
+
+	def test_undo_goes_back_over_batches_and_repeated_rows(self):
+		first = self._save([{"mobile_no": "9847012345", "class": "11"}], apply=True)["change_id"]
+		second = self._save(
+			[{"mobile_no": "9847012345", "class": "12"}, {"mobile_no": "9847054321", "class": "12"}],
+			apply=True,
+			change_id=first,
+		)
+		self.assertEqual(second["change_id"], first)
+		self.assertEqual(self._undo(first)["counts"], {"restored": 3})
+		with patch("frappe_mcp.undo_tools.MAX_RECORDS", 2):
+			out = self._undo(first, apply=True)
+			self.assertEqual((out["counts"], out["records_left"]), ({"restored": 2}, 1))
+			out = self._undo(first, apply=True)
+		self.assertEqual((out["counts"], out["records_left"]), ({"restored": 1}, 0))
+		self.assertFalse(self._class(self.a) or self._class(self.b))
+
+	def test_only_ones_own_change_is_undone(self):
+		change = self._save([{"mobile_no": "9847012345", "class": "12"}], apply=True)["change_id"]
+		frappe.db.set_value("MCP Bulk Change", {"change_id": change}, "user", USER)
+		self.assertEqual(self._undo(change)["counts"], {"restored": 1})  # a System Manager may
+		with self.assertRaises(ToolError):  # but nobody adds to another user's change
+			self._save([{"mobile_no": "9847054321", "class": "12"}], apply=True, change_id=change)
+		frappe.db.set_value("MCP Bulk Change", {"change_id": change}, "user", "Administrator")
+		frappe.set_user(USER)
+		with self.assertRaises(ToolError):
+			self._undo(change, apply=True)
+		frappe.set_user("Administrator")
+		for wrong in ("nope", "no-such-change-1", "x' or 1=1 --", None):
+			with self.assertRaises(ToolError):
+				self._undo(wrong)
+		frappe.db.set_single_value("MCP Settings", "allow_write", 0)
+		frappe.clear_document_cache("MCP Settings", "MCP Settings")
+		with self.assertRaises(ToolError):
+			self._undo(change, apply=True)
+		self.assertEqual(self._class(self.a), "12")
+
+	def test_old_changes_are_cleared_and_hidden_from_the_assistant(self):
+		from frappe.utils import add_days, now_datetime
+
+		from frappe_mcp.frappe_mcp.doctype.mcp_bulk_change.mcp_bulk_change import MCPBulkChange
+		from frappe_mcp.settings import DEFAULT_BLOCKED
+
+		change = self._save([{"mobile_no": "9847012345", "class": "12"}], apply=True)["change_id"]
+		MCPBulkChange.clear_old_logs(days=30)
+		self.assertEqual(self._undo(change)["counts"], {"restored": 1})
+		name = frappe.db.get_value("MCP Bulk Change", {"change_id": change})
+		frappe.db.set_value("MCP Bulk Change", name, "creation", add_days(now_datetime(), -40))
+		MCPBulkChange.clear_old_logs(days=30)
+		with self.assertRaises(ToolError):
+			self._undo(change)
+		self.assertEqual(frappe.get_hooks("default_log_clearing_doctypes").get("MCP Bulk Change"), [30])
+		self.assertIn("MCP Bulk Change", DEFAULT_BLOCKED)
 
 	def test_a_row_that_cannot_be_saved_does_not_stop_the_others(self):
 		rows = [

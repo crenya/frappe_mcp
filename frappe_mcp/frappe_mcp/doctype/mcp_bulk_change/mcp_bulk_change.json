@@ -1,0 +1,93 @@
+{
+ "autoname": "hash",
+ "track_changes": 0,
+ "in_create": 1,
+ "read_only": 0,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "delete": 1,
+   "report": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "change_id",
+   "fieldtype": "Data",
+   "label": "Change ID",
+   "read_only": 1,
+   "search_index": 1,
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Data",
+   "label": "Reference DocType",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "read_only": 1,
+   "options": "Saved\nPartly Undone\nUndone",
+   "default": "Saved",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "updated_count",
+   "fieldtype": "Int",
+   "label": "Updated",
+   "read_only": 1
+  },
+  {
+   "fieldname": "created_count",
+   "fieldtype": "Int",
+   "label": "Created",
+   "read_only": 1
+  },
+  {
+   "fieldname": "changes",
+   "fieldtype": "Long Text",
+   "label": "Changes",
+   "read_only": 1,
+   "description": "What can still be undone: each record with the values before and after"
+  }
+ ],
+ "doctype": "DocType",
+ "module": "Frappe Mcp",
+ "name": "MCP Bulk Change",
+ "owner": "Administrator",
+ "engine": "InnoDB",
+ "actions": [],
+ "links": [],
+ "creation": "2027-01-02 10:00:00.000000",
+ "modified": "2027-01-02 10:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "field_order": [
+  "change_id",
+  "user",
+  "reference_doctype",
+  "status",
+  "updated_count",
+  "created_count",
+  "changes"
+ ]
+}

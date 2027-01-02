@@ -25,6 +25,7 @@ from frappe_mcp.guards import (
 	to_tool_error,
 	validate_fields,
 )
+from frappe_mcp.undo_tools import check_change_id, remember_change
 from frappe_mcp.utils import jsonable, schema
 from frappe_mcp.write_tools import (
 	_DOCTYPE,
@@ -191,8 +192,9 @@ def _rows(rows, match_by):
 	return out
 
 
-def save_rows(*, doctype, rows, match_by, mode="update", apply=False):
+def save_rows(*, doctype, rows, match_by, mode="update", apply=False, change_id=None):
 	check_write_access()
+	change_id = check_change_id(change_id) if change_id else frappe.generate_hash(length=20)
 	if mode not in MODES:
 		raise ToolError(_("mode must be one of: {0}").format(", ".join(MODES)))
 	if isinstance(match_by, str):
@@ -214,7 +216,7 @@ def save_rows(*, doctype, rows, match_by, mode="update", apply=False):
 	finder = _Finder(meta, match_by, changing)
 	finder.load([values for _n, values in rows if all(values.get(f) for f in match_by)])
 
-	counts, problems, samples = {}, [], []
+	counts, problems, samples, saved = {}, [], [], []
 	started, next_index = time.monotonic(), None
 
 	def note(result, number=None, message=None, **more):
@@ -268,9 +270,16 @@ def save_rows(*, doctype, rows, match_by, mode="update", apply=False):
 			continue
 		try:
 			if record:
-				update_document(doctype=meta.name, name=name, values=new)
+				before = {f: record.get(f) for f in new}
+				doc = update_document(doctype=meta.name, name=name, values=new)
+				# as the site keeps it: a hook may have tidied the value
+				saved.append(
+					{"name": name, "from": before, "to": {f: doc["doc"].get(f, v) for f, v in new.items()}}
+				)
 			else:
-				name = create_document(doctype=meta.name, values=new)["name"]
+				doc = create_document(doctype=meta.name, values=new)
+				name = doc["name"]
+				saved.append({"name": name, "created": frappe.db.get_value(meta.name, name, "modified")})
 		except Exception as e:
 			note("error", number, str(to_tool_error(e, "save_rows")), **({"records": [name]} if name else {}))
 			continue
@@ -285,6 +294,9 @@ def save_rows(*, doctype, rows, match_by, mode="update", apply=False):
 		"samples": samples,
 		"problems": problems,
 	}
+	if saved:
+		remember_change(change_id, meta.name, saved)
+		out["change_id"] = change_id
 	if next_index is not None:
 		out["next_index"] = next_index
 		out["note"] = _(
@@ -308,7 +320,7 @@ ROW_TOOLS = {
 			"so records are never added twice and the same rows can be sent again. Without apply nothing is changed: "
 			"it returns how many rows would be updated or created, are the same already, match no record or several, "
 			"or hold a value that cannot be saved. Call it so first, tell the user, then with apply true. Blank "
-			"cells are left alone. Needs Allow Write."
+			"cells are left alone. What it saved can be undone by its change_id for 30 days. Needs Allow Write."
 		),
 		"inputSchema": schema(
 			{
@@ -341,6 +353,10 @@ ROW_TOOLS = {
 					"description": "update changes records that exist (default); create only adds; both does either",
 				},
 				"apply": {"type": "boolean", "description": "true saves; left out, it only checks"},
+				"change_id": {
+					"type": "string",
+					"description": "For the next batches of one change: the change_id the first one returned, so they are undone together",
+				},
 			},
 			["doctype", "rows", "match_by"],
 		),

@@ -291,6 +291,10 @@ doc_events = {
 		"on_update": "frappe_mcp.compliance_status.clear_cache",
 		"on_trash": "frappe_mcp.compliance_status.clear_cache",
 	},
+	# an approval that starts to wait rings the phones of those who can decide it
+	"Workflow Action": {"after_insert": "frappe_mcp.phones.on_workflow_action"},
+	"Leave Application": {"on_update": "frappe_mcp.phones.on_hr_document"},
+	"Expense Claim": {"on_update": "frappe_mcp.phones.on_hr_document"},
 	"*": {
 		"validate": "frappe_mcp.safety.validate",
 		"before_submit": "frappe_mcp.safety.before_submit",
@@ -300,6 +304,9 @@ doc_events = {
 }
 
 scheduler_events = {
+	"all": [
+		"frappe_mcp.phones.send_waiting",
+	],
 	"hourly": [
 		"frappe_mcp.digests.send_due_digests",
 		"frappe_mcp.metric_alerts.evaluate_all",

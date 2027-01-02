@@ -191,7 +191,10 @@ class TestMCPEndpoint(FrappeTestCase):
 			{
 				"tools": {"listChanged": False},
 				"prompts": {"listChanged": False},
-				"experimental": {"crenya/mask_text": {"always": False}},
+				"experimental": {
+					"crenya/mask_text": {"always": False},
+					"crenya/phone": {"allowed": True},
+				},
 			},
 		)
 		self.assertEqual(

@@ -11,6 +11,7 @@ import frappe
 from frappe import _
 from frappe.utils import escape_html, flt, get_url, now_datetime
 
+from frappe_mcp import phones
 from frappe_mcp.guards import ToolError, check_write_access, validate_filters
 from frappe_mcp.utils import jsonable, schema
 
@@ -122,6 +123,7 @@ def evaluate(alert, *, notify=True):
 			_email(alert, value, basis)
 			alerted = True
 			values["last_alerted"] = now_datetime()
+			phones.on_metric_alert(alert.user)
 		except Exception:
 			frappe.log_error(title=f"frappe_mcp metric alert {alert.name} email failed")
 			state = alert.state

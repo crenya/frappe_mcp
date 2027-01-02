@@ -242,6 +242,36 @@ def _why_not():
 	return None
 
 
+def open_to_me(doctype, name, kind):
+	"""(doc, actions, state) when the signed-in user can decide this document now, else None."""
+	try:
+		doc = _load(check_doctype(doctype), name, "read")
+		if kind == "status":
+			approver, field, waiting = STATUS_FLOWS[doctype]
+			mine = (
+				doc.docstatus == 0 and doc.get(field) == waiting and doc.get(approver) == frappe.session.user
+			)
+			return (doc, _status_actions(), None) if mine else None
+		actions = available_actions(doc)
+		field = frappe.get_cached_doc("Workflow", _has_workflow(doctype)).workflow_state_field
+		return (doc, actions, doc.get(field)) if actions else None
+	except Exception:
+		# deleted, blocked for the assistant, or its workflow is gone: not this user's to decide here
+		frappe.clear_last_message() if frappe.message_log else None
+		return None
+
+
+def count_waiting(limit=20, scan=200):
+	"""How many documents wait for the signed-in user, up to `limit`. Rows left behind by deleted documents are
+	looked past, `scan` rows at most."""
+	found = 0
+	for doctype, name, _since, kind in _waiting(frappe.session.user)[:scan]:
+		found += bool(open_to_me(doctype, name, kind))
+		if found >= limit:
+			break
+	return found
+
+
 def waiting_approvals(*, limit=None):
 	limit = clamp_limit(limit or 20)
 	cards, more = [], 0
@@ -249,20 +279,8 @@ def waiting_approvals(*, limit=None):
 		if len(cards) >= limit:
 			more += 1
 			continue
-		try:
-			meta = check_doctype(doctype)
-			doc = _load(meta, name, "read")
-			if kind == "workflow":
-				actions = available_actions(doc)
-				field = frappe.get_cached_doc("Workflow", _has_workflow(doctype)).workflow_state_field
-				state = doc.get(field)
-			else:
-				actions, state = _status_actions(), None
-		except Exception:
-			# deleted, blocked for the assistant, or its workflow is gone: not this user's to decide here
-			frappe.clear_last_message() if frappe.message_log else None
-			continue
-		if actions:
+		if found := open_to_me(doctype, name, kind):
+			doc, actions, state = found
 			cards.append(_card(doc, actions, since, state))
 	return jsonable({"approvals": cards, "more": more, "cannot_decide": _why_not()})
 

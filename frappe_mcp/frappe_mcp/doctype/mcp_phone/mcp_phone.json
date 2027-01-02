@@ -1,0 +1,92 @@
+{
+ "doctype": "DocType",
+ "name": "MCP Phone",
+ "module": "Frappe Mcp",
+ "owner": "Administrator",
+ "engine": "InnoDB",
+ "naming_rule": "Random",
+ "autoname": "hash",
+ "track_changes": 0,
+ "creation": "2027-01-02 12:00:00.000000",
+ "modified": "2027-01-02 12:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "actions": [],
+ "links": [],
+ "states": [],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "delete": 1,
+   "report": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "platform",
+   "fieldtype": "Select",
+   "label": "Phone",
+   "options": "ios\nandroid",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "slot",
+   "fieldtype": "Data",
+   "label": "App ID",
+   "reqd": 1,
+   "search_index": 1,
+   "description": "The app's own random id for this site on that phone.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "push_key",
+   "fieldtype": "Password",
+   "label": "Push Key",
+   "reqd": 1,
+   "description": "Lets this site ring that phone through crenya's server. It carries no access to the site.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_state",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "last_sent",
+   "fieldtype": "Datetime",
+   "label": "Last Notified",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "waiting_since",
+   "fieldtype": "Datetime",
+   "label": "Waiting to Send Since",
+   "description": "Set while a notification could not go out yet; it is tried again for an hour.",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "user",
+  "platform",
+  "slot",
+  "push_key",
+  "column_break_state",
+  "last_sent",
+  "waiting_since"
+ ]
+}

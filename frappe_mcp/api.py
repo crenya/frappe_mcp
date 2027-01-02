@@ -14,7 +14,7 @@ from frappe import _
 from werkzeug.wrappers import Response
 
 import frappe_mcp
-from frappe_mcp import audit, confirm, masking, playbooks
+from frappe_mcp import audit, confirm, masking, phones, playbooks
 from frappe_mcp.guards import ToolError
 from frappe_mcp.oauth import www_authenticate_header
 from frappe_mcp.settings import get_settings
@@ -336,7 +336,7 @@ def _capabilities(settings=None):
 	return {
 		"tools": {"listChanged": False},
 		"prompts": {"listChanged": False},
-		"experimental": {MASK_TEXT: {"always": always}},
+		"experimental": {MASK_TEXT: {"always": always}, phones.METHOD: {"allowed": phones.allowed(settings)}},
 	}
 
 
@@ -433,6 +433,12 @@ def _dispatch(settings, user, msg_id, method, params, version=None):
 
 	if method == MASK_TEXT:
 		return _mask_text(settings, msg_id, params)
+
+	if method == phones.METHOD:
+		try:
+			return _result(msg_id, phones.register(settings, user, params))
+		except ToolError as e:
+			return _error(msg_id, INVALID_PARAMS, str(e))
 
 	return _error(msg_id, METHOD_NOT_FOUND, _("Method not found: {0}").format(method))
 
